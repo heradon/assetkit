@@ -1,0 +1,33 @@
+# Ausschlüsse für den Build-Kontext des AssetKit-Images.
+.git
+.gitignore
+.gocache
+.smoke
+.idea
+.vscode
+
+# Lokaler Laufzeitzustand / Datenbanken
+data
+backups
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+
+# Vorgebaute Binaries: das Image baut sein eigenes
+assetkit
+assetkit.exe
+*.exe
+
+# Frontend-Abhängigkeiten und Build-Ausgabe. dist wird im Node-Stage aus web/
+# neu gebaut und anschließend in den Go-Stage kopiert; das lokale Artefakt wird
+# ausgeschlossen, damit kein veraltetes Bundle ins Image gelangt.
+web/node_modules
+web/.vite
+web/dist
+internal/web/dist
+
+# OS-Rauschen
+.DS_Store
+Thumbs.db
+*.log

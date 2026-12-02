@@ -1,0 +1,48 @@
+# Laufzeitdaten (Standard storage.data_dir und abgeleitete Pfade)
+/data/
+/backups/
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+.assetkit-running
+
+# Lokale Laufzeitkonfiguration, die "assetkit serve" beim ersten Start schreibt.
+# Die dokumentierte Beispieldatei bleibt versioniert.
+/assetkit.yaml
+
+# Go-Build-Artefakte
+/assetkit
+/assetkit.exe
+*.test
+*.out
+coverage.*
+
+# Tool- und Smoke-Test-Caches (keine Anwendungsdaten)
+/.gocache/
+/.smoke/
+
+# Frontend-Abhängigkeiten und lokale Caches
+node_modules/
+web/.vite/
+web/dist/
+
+# Bewusst NICHT ignoriert:
+#   internal/web/dist/      - wird per go:embed eingebettet und für "go build"
+#                             ohne Node.js benötigt; versioniert lassen.
+#   web/public/swagger-ui/  - wird von web/scripts/vendor-swagger.mjs erzeugt,
+#                             liegt aber vendored bei, damit Builds ohne
+#                             Netzwerkzugriff funktionieren; darf versioniert
+#                             bleiben.
+
+# Editor- und OS-Rauschen
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.log
+
+# Deployment helpers / local cross-build output
+/.deploy/
+/dist/
+

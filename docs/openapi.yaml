@@ -1,0 +1,3151 @@
+openapi: 3.0.3
+info:
+  title: AssetKit API
+  version: 1.0.0
+  description: |
+    REST API of AssetKit, a small self-hosted IT asset management application.
+
+    All private endpoints accept either a session cookie (`assetkit_session`,
+    created by `POST /api/v1/auth/login` or `POST /api/v1/setup`) or a Bearer
+    API token (`Authorization: Bearer ak_...`). Write requests authenticated by
+    session cookie additionally require the `X-CSRF-Token` header. The token is
+    returned as `csrf_token` by login/setup and is also stored in the readable
+    `assetkit_csrf` cookie.
+
+    Roles are `viewer` < `editor` < `admin`. API tokens have a scope
+    (`read`, `write`, `admin`) that is mapped to viewer/editor/admin and can
+    never grant more than the owning user's role.
+
+    Errors always use the envelope `{"error":{"code","message","details"}}`.
+    Timestamps are RFC 3339 strings in UTC. Lists are paginated with
+    `page` (default 1) and `per_page` (default 25, maximum 200).
+  contact:
+    name: AssetKit
+servers:
+  - url: http://127.0.0.1:8080
+    description: Default local installation.
+  - url: https://assetkit.example.com
+    description: Example deployment behind a reverse proxy.
+security:
+  - bearerAuth: []
+  - sessionCookie: []
+tags:
+  - {name: System, description: Health, metadata and embedded documentation.}
+  - {name: Setup, description: First-run bootstrap.}
+  - {name: Auth, description: Login, logout, session identity and password changes.}
+  - {name: Users, description: User administration (admin only).}
+  - {name: API Tokens, description: Personal and administrative API tokens.}
+  - {name: Settings, description: Application settings and status vocabulary.}
+  - {name: Asset Types, description: Asset type definitions and field assignments.}
+  - {name: Custom Fields, description: Global custom field definitions.}
+  - {name: Assets, description: Asset records, custom field values and relations.}
+  - {name: Attachments, description: File attachments and downloads.}
+  - {name: Tags, description: Free-form asset tags.}
+  - {name: Saved Views, description: Per-user saved table configurations.}
+  - {name: Templates, description: Declarative field/asset-type templates.}
+  - {name: Import / Export, description: CSV and JSON bulk operations.}
+  - {name: Backups, description: Backup archives (admin only).}
+  - {name: Statistics, description: Dashboard counters and recent activity.}
+
+paths:
+  /health:
+    get:
+      tags: [System]
+      operationId: getHealth
+      summary: Liveness and readiness probe
+      description: Public endpoint. Returns 503 with status `degraded` when the database cannot be reached.
+      security: []
+      responses:
+        '200':
+          description: Application and database are healthy.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Health'}
+              example:
+                status: ok
+                version: 1.0.0
+                time: '2026-01-15T10:30:00Z'
+                database: ok
+                schema_version: 1
+        '503':
+          description: Database unavailable or schema version unreadable.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Health'}
+
+  /api/v1/meta:
+    get:
+      tags: [System]
+      operationId: getMeta
+      summary: Public application metadata
+      description: Tells the WebUI whether the first-run setup is still required.
+      security: []
+      responses:
+        '200':
+          description: Application name, version and setup state.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Meta'}
+
+  /api/v1/setup:
+    get:
+      tags: [Setup]
+      operationId: getSetupState
+      summary: Read setup state and available built-in templates
+      security: []
+      responses:
+        '200':
+          description: Setup state, built-in templates and default statuses.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SetupState'}
+        '500': {$ref: '#/components/responses/InternalError'}
+    post:
+      tags: [Setup]
+      operationId: setupAssetKit
+      summary: Complete the first-run setup
+      description: |
+        Creates the first administrator, stores settings and imports the selected
+        built-in templates and/or inline template documents. The created admin is
+        logged in immediately (session and CSRF cookies are set). Template
+        conflicts abort setup with 409 `template_conflicts`.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SetupRequest'}
+            example:
+              admin:
+                username: admin
+                password: change-me-please
+                display_name: Administrator
+              settings:
+                app_name: AssetKit
+                public_url: https://assets.example.com
+              template_ids:
+                - builtin:standard-infrastructure
+      responses:
+        '201':
+          description: Setup completed; admin session cookies are set.
+          headers:
+            Set-Cookie:
+              description: Sets `assetkit_session` (HttpOnly) and `assetkit_csrf`.
+              schema: {type: string}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SetupResult'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/UnprocessableEntity'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/v1/auth/login:
+    post:
+      tags: [Auth]
+      operationId: login
+      summary: Log in with username and password
+      description: |
+        Public endpoint. On success two cookies are set (`assetkit_session`,
+        `assetkit_csrf`) and the CSRF token is returned for the `X-CSRF-Token`
+        header. Login attempts are rate limited per client IP (HTTP 429).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/LoginRequest'}
+            example:
+              username: admin
+              password: change-me-please
+      responses:
+        '200':
+          description: Authenticated; session cookies are set.
+          headers:
+            Set-Cookie:
+              description: Sets `assetkit_session` (HttpOnly) and `assetkit_csrf`.
+              schema: {type: string}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LoginResult'}
+              example:
+                user:
+                  id: 0f8fad5b-d9cb-469f-a165-70867728950e
+                  username: admin
+                  display_name: Administrator
+                  role: admin
+                  active: true
+                  created_at: '2026-01-01T09:00:00Z'
+                  updated_at: '2026-01-01T09:00:00Z'
+                csrf_token: 3nS0...csrf-token
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403':
+          description: The account is disabled (`account_disabled`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/v1/auth/me:
+    get:
+      tags: [Auth]
+      operationId: getCurrentUser
+      summary: Return the authenticated principal
+      description: Also returns the CSRF token (empty for Bearer authentication), the authentication channel and configured statuses.
+      responses:
+        '200':
+          description: Current user and session context.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MeResult'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/v1/auth/logout:
+    post:
+      tags: [Auth]
+      operationId: logout
+      summary: Log out the current session
+      description: Deletes the session and clears both cookies. Bearer tokens are not revoked by this call.
+      responses:
+        '200':
+          description: Session terminated.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OkResult'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/v1/auth/password:
+    post:
+      tags: [Auth]
+      operationId: changePassword
+      summary: Change the current user's password
+      description: Requires the current password. Other sessions of the user are invalidated.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PasswordChangeRequest'}
+      responses:
+        '200':
+          description: Password changed.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OkResult'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403':
+          description: Missing/invalid CSRF token or wrong current password (`invalid_password`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '422': {$ref: '#/components/responses/UnprocessableEntity'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/v1/users:
+    get:
+      tags: [Users]
+      operationId: listUsers
+      summary: List all users
+      description: Requires role `admin`.
+      responses:
+        '200':
+          description: All users, sorted by username.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserPage'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/InternalError'}
+    post:
+      tags: [Users]
+      operationId: createUser
+      summary: Create a user
+      description: Requires role `admin`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UserCreateRequest'}
+      responses:
+        '201':
+          description: User created.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/User'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/UnprocessableEntity'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/v1/users/{id}:
+    get:
+      tags: [Users]
+      operationId: getUser
+      summary: Get one user
+      description: Requires role `admin`.
+      parameters:
+        - $ref: '#/components/parameters/UserIdPath'
+      responses:
+        '200':
+          description: User record.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/User'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/InternalError'}
+    patch:
+      tags: [Users]
+      operationId: updateUser
+      summary: Update a user
+      description: Requires role `admin`. The last active administrator cannot be demoted or disabled, and users cannot disable themselves.
+      parameters:
+        - $ref: '#/components/parameters/UserIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UserUpdateRequest'}
+      responses:
+        '200':
+          description: Updated user.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/User'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/UnprocessableEntity'}
+        '500': {$ref: '#/components/responses/InternalError'}
+    delete:
+      tags: [Users]
+      operationId: deleteUser
+      summary: Delete a user
+      description: Requires role `admin`. Self-deletion and deleting the last active administrator are rejected.
+      parameters:
+        - $ref: '#/components/parameters/UserIdPath'
+      responses:
+        '204': {description: User deleted.}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/v1/tokens:
+    get:
+      tags: [API Tokens]
+      operationId: listTokens
+      summary: List API tokens
+      description: Administrators see all tokens; other users see only their own.
+      responses:
+        '200':
+          description: Token metadata (never the plaintext token).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiTokenPage'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '500': {$ref: '#/components/responses/InternalError'}
+    post:
+      tags: [API Tokens]
+      operationId: createToken
+      summary: Create an API token
+      description: |
+        Requires an authenticated user. A token scope can never exceed the
+        owning user's role (`viewer` → read, `editor` → write, `admin` → admin).
+        The plaintext token is returned exactly once.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ApiTokenCreateRequest'}
+            example:
+              name: ansible-inventory
+              scope: write
+              expires_at: '2027-01-01T00:00:00Z'
+      responses:
+        '201':
+          description: Token created; store the `token` value now.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiTokenCreated'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/UnprocessableEntity'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/v1/tokens/{id}:
+    patch:
+      tags: [API Tokens]
+      operationId: updateToken
+      summary: Update, revoke or re-scope an API token
+      description: Non-admins can only modify their own tokens. Send `expires_at` as an empty string to remove an expiry.
+      parameters:
+        - $ref: '#/components/parameters/TokenIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ApiTokenUpdateRequest'}
+      responses:
+        '200':
+          description: Token updated.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OkResult'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/UnprocessableEntity'}
+        '500': {$ref: '#/components/responses/InternalError'}
+    delete:
+      tags: [API Tokens]
+      operationId: deleteToken
+      summary: Permanently delete an API token
+      description: Non-admins can only delete their own tokens.
+      parameters:
+        - $ref: '#/components/parameters/TokenIdPath'
+      responses:
+        '204': {description: Token deleted.}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/v1/settings:
+    get:
+      tags: [Settings]
+      operationId: getSettings
+      summary: Read application settings
+      description: Requires role `admin`.
+      responses:
+        '200':
+          description: Effective settings and runtime limits.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Settings'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/InternalError'}
+    patch:
+      tags: [Settings]
+      operationId: updateSettings
+      summary: Update application settings
+      description: Requires role `admin`. Only the provided keys are changed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SettingsUpdate'}
+            example:
+              app_name: AssetKit
+              public_url: https://assets.example.com
+              asset_statuses:
+                - {key: in_use, label: In Verwendung, color: '#2e7d32'}
+                - {key: storage, label: Lager, color: '#1565c0'}
+                - {key: retired, label: Ausgemustert, color: '#616161'}
+      responses:
+        '200':
+          description: Updated settings.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Settings'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/UnprocessableEntity'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/v1/asset-types:
+    get:
+      tags: [Asset Types]
+      operationId: listAssetTypes
+      summary: List asset types
+      responses:
+        '200':
+          description: Asset types without their field assignments.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetTypePage'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '500': {$ref: '#/components/responses/InternalError'}
+    post:
+      tags: [Asset Types]
+      operationId: createAssetType
+      summary: Create an asset type
+      description: Requires role `admin`. The key is immutable.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AssetTypeCreateRequest'}
+      responses:
+        '201':
+          description: Asset type created.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetType'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/UnprocessableEntity'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/v1/asset-types/{id}:
+    get:
+      tags: [Asset Types]
+      operationId: getAssetType
+      summary: Get an asset type with field assignments
+      parameters:
+        - $ref: '#/components/parameters/KeyOrIdPath'
+      responses:
+        '200':
+          description: Asset type including ordered fields.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetType'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/InternalError'}
+    patch:
+      tags: [Asset Types]
+      operationId: updateAssetType
+      summary: Update an asset type
+      description: Requires role `admin`. The key cannot be changed.
+      parameters:
+        - $ref: '#/components/parameters/KeyOrIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AssetTypeUpdateRequest'}
+      responses:
+        '200':
+          description: Updated asset type including fields.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetType'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/UnprocessableEntity'}
+        '500': {$ref: '#/components/responses/InternalError'}
+    delete:
+      tags: [Asset Types]
+      operationId: deleteAssetType
+      summary: Delete an asset type
+      description: Requires role `admin`. Types that still contain assets cannot be deleted.
+      parameters:
+        - $ref: '#/components/parameters/KeyOrIdPath'
+      responses:
+        '204': {description: Asset type deleted.}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/v1/asset-types/{id}/fields:
+    put:
+      tags: [Asset Types]
+      operationId: setAssetTypeFields
+      summary: Replace the field assignment of an asset type
+      description: |
+        Requires role `admin`. `field` accepts a custom field UUID or key. New
+        required fields are rejected while existing assets of this type have no
+        value for them.
+      parameters:
+        - $ref: '#/components/parameters/KeyOrIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SetAssetTypeFieldsRequest'}
+      responses:
+        '200':
+          description: Updated asset type including fields.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetType'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/UnprocessableEntity'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/v1/custom-fields:
+    get:
+      tags: [Custom Fields]
+      operationId: listCustomFields
+      summary: List custom fields
+      responses:
+        '200':
+          description: All global custom field definitions with usage counts.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CustomFieldPage'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '500': {$ref: '#/components/responses/InternalError'}
+    post:
+      tags: [Custom Fields]
+      operationId: createCustomField
+      summary: Create a custom field
+      description: Requires role `admin`. The key is immutable and must match `^[a-z][a-z0-9_]*$`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CustomFieldCreateRequest'}
+      responses:
+        '201':
+          description: Custom field created.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CustomField'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/UnprocessableEntity'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/v1/custom-fields/{id}:
+    get:
+      tags: [Custom Fields]
+      operationId: getCustomField
+      summary: Get a custom field by UUID or key
+      parameters:
+        - $ref: '#/components/parameters/KeyOrIdPath'
+      responses:
+        '200':
+          description: Custom field definition.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CustomField'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/InternalError'}
+    patch:
+      tags: [Custom Fields]
+      operationId: updateCustomField
+      summary: Update a custom field
+      description: |
+        Requires role `admin`. The key is immutable. Changing the type migrates
+        existing values; the request fails with 422 if any value cannot be
+        converted. Empty strings do not clear description/help_text/unit; use
+        `default_value: null` to clear the default.
+      parameters:
+        - $ref: '#/components/parameters/KeyOrIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CustomFieldUpdateRequest'}
+      responses:
+        '200':
+          description: Updated custom field.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CustomField'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/UnprocessableEntity'}
+        '500': {$ref: '#/components/responses/InternalError'}
+    delete:
+      tags: [Custom Fields]
+      operationId: deleteCustomField
+      summary: Delete a custom field
+      description: Requires role `admin`. In-use fields require `force=true`; this deletes their values and attachments.
+      parameters:
+        - $ref: '#/components/parameters/KeyOrIdPath'
+        - $ref: '#/components/parameters/ForceParam'
+      responses:
+        '204': {description: Custom field deleted.}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/v1/assets:
+    get:
+      tags: [Assets]
+      operationId: listAssets
+      summary: List and filter assets
+      description: |
+        Returns a page of assets. `q` searches name, description, external
+        identifiers, custom field values and tags. `filters` is a URL-encoded
+        JSON array of `{field, op, value}` objects (maximum 50). See the
+        `AssetFilter` schema for supported fields and operators. Unknown custom
+        fields in filters produce 422.
+      parameters:
+        - $ref: '#/components/parameters/AssetQueryParam'
+        - $ref: '#/components/parameters/AssetTypeParam'
+        - $ref: '#/components/parameters/AssetStatusParam'
+        - $ref: '#/components/parameters/AssetTagParam'
+        - $ref: '#/components/parameters/AssetFiltersParam'
+        - $ref: '#/components/parameters/AssetSortParam'
+        - $ref: '#/components/parameters/AssetOrderParam'
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/PerPageParam'
+      responses:
+        '200':
+          description: Page of matching assets.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetPage'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '422': {$ref: '#/components/responses/UnprocessableEntity'}
+        '500': {$ref: '#/components/responses/InternalError'}
+    post:
+      tags: [Assets]
+      operationId: createAsset
+      summary: Create an asset
+      description: |
+        Requires role `editor`. `name` and one of `asset_type`/`asset_type_id`
+        are mandatory. Unknown top-level properties and custom field keys that
+        are not assigned to the asset type are rejected with 422.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AssetCreateRequest'}
+            example:
+              name: srv-web-01
+              asset_type: physical_server
+              description: Web server in rack 12
+              status: in_use
+              tags: [production, rack-12]
+              fields:
+                manufacturer: Dell
+                model: PowerEdge R650
+                ip_address: 10.0.0.11
+                ram_mb: 131072
+      responses:
+        '201':
+          description: Asset created.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Asset'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/UnprocessableEntity'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/v1/assets/upsert:
+    post:
+      tags: [Assets]
+      operationId: upsertAsset
+      summary: Create or update an asset by external identifier
+      description: |
+        Requires role `editor`. `source` and `external_id` identify the asset.
+        When no asset with that identifier exists, `name` and `asset_type` are
+        required and 201 is returned. Existing assets are partially updated and
+        return 200 (`updated` or `unchanged`). Changing the asset type through
+        upsert is rejected with 409.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AssetUpsertRequest'}
+            example:
+              name: srv-web-01
+              asset_type: physical_server
+              source: ansible
+              external_id: srv-web-01
+              fields:
+                cpu_cores: 32
+                ram_mb: 131072
+      responses:
+        '200':
+          description: Existing asset updated or unchanged.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Asset'}
+        '201':
+          description: New asset created.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Asset'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/UnprocessableEntity'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/v1/assets/bulk-upsert:
+    post:
+      tags: [Assets]
+      operationId: bulkUpsertAssets
+      summary: Upsert up to 1000 assets in one request
+      description: |
+        Requires role `editor`. Accepts a JSON array or `{"assets":[...]}`.
+        Every asset is processed in its own transaction, so one failure does not
+        roll back the others. The response is always 200; inspect `failed` and
+        `results[].error`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BulkUpsertRequest'}
+      responses:
+        '200':
+          description: Per-asset upsert results.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BulkUpsertResult'}
+              example:
+                total: 2
+                created: 1
+                updated: 1
+                unchanged: 0
+                failed: 0
+                results:
+                  - {index: 0, status: created, id: 6f1c2c9e-0a4b-4f4e-9a4e-5f4c2c9e0001, source: ansible, external_id: srv-web-01}
+                  - {index: 1, status: updated, id: 6f1c2c9e-0a4b-4f4e-9a4e-5f4c2c9e0002, source: ansible, external_id: srv-web-02}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/UnprocessableEntity'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/v1/assets/{id}:
+    get:
+      tags: [Assets]
+      operationId: getAsset
+      summary: Get an asset
+      description: The `id` path parameter accepts the asset UUID or the exact asset name.
+      parameters:
+        - $ref: '#/components/parameters/AssetIdPath'
+      responses:
+        '200':
+          description: Full asset record.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Asset'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/InternalError'}
+    patch:
+      tags: [Assets]
+      operationId: updateAsset
+      summary: Partially update an asset
+      description: |
+        Requires role `editor`. Only provided properties are changed; custom
+        field values are merged. Set a field to `null` to clear it. `source` and
+        `external_id` are accepted here for payload compatibility but are only
+        acted on by create/upsert.
+      parameters:
+        - $ref: '#/components/parameters/AssetIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AssetWriteRequest'}
+            example:
+              status: repair
+              fields:
+                ram_mb: 65536
+      responses:
+        '200':
+          description: Updated asset.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Asset'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/UnprocessableEntity'}
+        '500': {$ref: '#/components/responses/InternalError'}
+    delete:
+      tags: [Assets]
+      operationId: deleteAsset
+      summary: Delete an asset
+      description: |
+        Requires role `editor`. If other assets reference this asset, the
+        request fails with 409 unless `detach_refs=true`; detaching clears the
+        referencing values and writes history entries.
+      parameters:
+        - $ref: '#/components/parameters/AssetIdPath'
+        - $ref: '#/components/parameters/DetachRefsParam'
+      responses:
+        '204': {description: Asset deleted.}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/v1/assets/{id}/history:
+    get:
+      tags: [Assets]
+      operationId: getAssetHistory
+      summary: Read the change history of an asset
+      parameters:
+        - $ref: '#/components/parameters/AssetIdPath'
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/PerPageParam'
+      responses:
+        '200':
+          description: Paginated history entries, newest first.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/HistoryPage'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/v1/assets/{id}/references:
+    get:
+      tags: [Assets]
+      operationId: getAssetReferences
+      summary: List assets referenced by this asset
+      parameters:
+        - $ref: '#/components/parameters/AssetIdPath'
+      responses:
+        '200':
+          description: Outgoing asset references.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReferencesResult'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/v1/assets/{id}/backlinks:
+    get:
+      tags: [Assets]
+      operationId: getAssetBacklinks
+      summary: List assets that reference this asset
+      parameters:
+        - $ref: '#/components/parameters/AssetIdPath'
+      responses:
+        '200':
+          description: Incoming asset references.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BacklinksResult'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/v1/assets/{id}/merge:
+    post:
+      tags: [Assets]
+      operationId: mergeAssets
+      summary: Merge another asset into this asset
+      description: |
+        Requires role `editor`. The path asset is the target; `source_asset_id`
+        is merged into it. Conflicting custom field values must be resolved with
+        `resolutions[field] = "source" | "target"`, otherwise 409 is returned.
+      parameters:
+        - $ref: '#/components/parameters/AssetIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/MergeRequest'}
+            example:
+              source_asset_id: 6f1c2c9e-0a4b-4f4e-9a4e-5f4c2c9e0002
+              resolutions:
+                serial_number: target
+      responses:
+        '200':
+          description: Assets merged; the source asset was deleted.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MergeResult'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/UnprocessableEntity'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/v1/assets/{id}/identifiers:
+    get:
+      tags: [Assets]
+      operationId: listAssetIdentifiers
+      summary: List external identifiers of an asset
+      parameters:
+        - $ref: '#/components/parameters/AssetIdPath'
+      responses:
+        '200':
+          description: External identifiers.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/IdentifiersResult'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/InternalError'}
+    post:
+      tags: [Assets]
+      operationId: addAssetIdentifier
+      summary: Add an external identifier to an asset
+      description: Requires role `editor`. Identifier pairs are unique across all assets.
+      parameters:
+        - $ref: '#/components/parameters/AssetIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/IdentifierRequest'}
+      responses:
+        '200':
+          description: Updated identifier list.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/IdentifiersResult'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/UnprocessableEntity'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/v1/assets/{id}/identifiers/{extID}:
+    delete:
+      tags: [Assets]
+      operationId: deleteAssetIdentifier
+      summary: Delete an external identifier
+      description: Requires role `editor`. `extID` is the identifier record UUID, not the external_id value.
+      parameters:
+        - $ref: '#/components/parameters/AssetIdPath'
+        - $ref: '#/components/parameters/IdentifierIdPath'
+      responses:
+        '204': {description: Identifier deleted.}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/v1/assets/{id}/attachments:
+    get:
+      tags: [Attachments]
+      operationId: listAssetAttachments
+      summary: List attachments of an asset
+      parameters:
+        - $ref: '#/components/parameters/AssetIdPath'
+      responses:
+        '200':
+          description: Attachment metadata.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AttachmentList'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/InternalError'}
+    post:
+      tags: [Attachments]
+      operationId: uploadAssetAttachment
+      summary: Upload an attachment
+      description: |
+        Requires role `editor`. Multipart upload with a `file` part and an
+        optional `field` part naming an attachment-type custom field assigned to
+        this asset type. The global upload limit defaults to 50 MB.
+      parameters:
+        - $ref: '#/components/parameters/AssetIdPath'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: {type: string, format: binary}
+                field: {type: string, description: Custom field key of type attachment.}
+      responses:
+        '201':
+          description: Attachment stored.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Attachment'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '422': {$ref: '#/components/responses/UnprocessableEntity'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/v1/attachments/{id}/download:
+    get:
+      tags: [Attachments]
+      operationId: downloadAttachment
+      summary: Download an attachment
+      description: Streams the stored file with `Content-Disposition` set. Accepts session or Bearer authentication.
+      parameters:
+        - $ref: '#/components/parameters/AttachmentIdPath'
+      responses:
+        '200':
+          description: Raw file content.
+          headers:
+            Content-Disposition:
+              description: Attachment header with the original filename.
+              schema: {type: string}
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/v1/attachments/{id}:
+    delete:
+      tags: [Attachments]
+      operationId: deleteAttachment
+      summary: Delete an attachment
+      description: Requires role `editor`. Removes the file, the metadata row and the reference in its custom field.
+      parameters:
+        - $ref: '#/components/parameters/AttachmentIdPath'
+      responses:
+        '204': {description: Attachment deleted.}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/v1/tags:
+    get:
+      tags: [Tags]
+      operationId: listTags
+      summary: List all tags
+      responses:
+        '200':
+          description: Tags with asset counts.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TagPage'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '500': {$ref: '#/components/responses/InternalError'}
+    post:
+      tags: [Tags]
+      operationId: createTag
+      summary: Create a tag
+      description: Requires role `editor`. Tag names are unique (case-insensitive).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TagRequest'}
+      responses:
+        '201':
+          description: Tag created.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Tag'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/UnprocessableEntity'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/v1/tags/{id}:
+    patch:
+      tags: [Tags]
+      operationId: updateTag
+      summary: Rename a tag
+      description: Requires role `editor`.
+      parameters:
+        - $ref: '#/components/parameters/TagIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TagRequest'}
+      responses:
+        '200':
+          description: Tag renamed.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OkResult'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/UnprocessableEntity'}
+        '500': {$ref: '#/components/responses/InternalError'}
+    delete:
+      tags: [Tags]
+      operationId: deleteTag
+      summary: Delete a tag
+      description: Requires role `editor`. The tag is removed from all assets.
+      parameters:
+        - $ref: '#/components/parameters/TagIdPath'
+      responses:
+        '204': {description: Tag deleted.}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/v1/saved-views:
+    get:
+      tags: [Saved Views]
+      operationId: listSavedViews
+      summary: List the current user's saved views
+      responses:
+        '200':
+          description: Saved views owned by the caller.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SavedViewPage'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '500': {$ref: '#/components/responses/InternalError'}
+    post:
+      tags: [Saved Views]
+      operationId: createSavedView
+      summary: Create a saved view
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SavedViewRequest'}
+      responses:
+        '201':
+          description: Saved view created.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SavedView'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/UnprocessableEntity'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/v1/saved-views/{id}:
+    get:
+      tags: [Saved Views]
+      operationId: getSavedView
+      summary: Get one saved view
+      parameters:
+        - $ref: '#/components/parameters/ViewIdPath'
+      responses:
+        '200':
+          description: Saved view.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SavedView'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/InternalError'}
+    patch:
+      tags: [Saved Views]
+      operationId: updateSavedView
+      summary: Update a saved view
+      parameters:
+        - $ref: '#/components/parameters/ViewIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SavedViewRequest'}
+      responses:
+        '200':
+          description: Updated saved view.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SavedView'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/UnprocessableEntity'}
+        '500': {$ref: '#/components/responses/InternalError'}
+    delete:
+      tags: [Saved Views]
+      operationId: deleteSavedView
+      summary: Delete a saved view
+      parameters:
+        - $ref: '#/components/parameters/ViewIdPath'
+      responses:
+        '204': {description: Saved view deleted.}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/v1/templates:
+    get:
+      tags: [Templates]
+      operationId: listTemplates
+      summary: List built-in and imported templates
+      description: Returns metadata only; use `GET /api/v1/templates/{id}` for the full document.
+      responses:
+        '200':
+          description: All templates.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TemplatePage'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/v1/templates/{id}:
+    get:
+      tags: [Templates]
+      operationId: getTemplate
+      summary: Get a template document
+      description: Built-in template IDs have the form `builtin:standard-infrastructure`.
+      parameters:
+        - $ref: '#/components/parameters/TemplateIdPath'
+      responses:
+        '200':
+          description: Template metadata and parsed content.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TemplateDetail'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/InternalError'}
+    delete:
+      tags: [Templates]
+      operationId: deleteTemplate
+      summary: Delete an imported template
+      description: Requires role `admin`. Built-in templates cannot be deleted.
+      parameters:
+        - $ref: '#/components/parameters/TemplateIdPath'
+      responses:
+        '204': {description: Template deleted.}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/v1/templates/validate:
+    post:
+      tags: [Templates]
+      operationId: validateTemplate
+      summary: Dry-run a template import
+      description: |
+        Requires role `admin`. Parses the template, detects conflicts and
+        reports what an import would do. Nothing is persisted (the transaction
+        is rolled back).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TemplateRequest'}
+      responses:
+        '200':
+          description: Validation report.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TemplateValidateResult'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/UnprocessableEntity'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/v1/templates/import:
+    post:
+      tags: [Templates]
+      operationId: importTemplate
+      summary: Import a template
+      description: |
+        Requires role `admin`. Unresolved conflicts abort the complete import
+        with 409 `template_conflicts`. Resolutions map a field key (or
+        `type:<assetTypeKey>`) to `skip`, `reuse` or `overwrite`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TemplateRequest'}
+      responses:
+        '200':
+          description: Template imported.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TemplateImportResult'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/UnprocessableEntity'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/v1/templates/export:
+    post:
+      tags: [Templates]
+      operationId: exportTemplate
+      summary: Export asset types and fields as a template document
+      description: |
+        Select asset types via the JSON body or the `asset_type_ids` query
+        parameter (comma-separated). At least one type is required. Returns the
+        template document directly (not wrapped in an envelope).
+      parameters:
+        - $ref: '#/components/parameters/AssetTypeIdsQueryParam'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TemplateExportRequest'}
+      responses:
+        '200':
+          description: Exported template document.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TemplateDocument'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/UnprocessableEntity'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/v1/export/csv:
+    get:
+      tags: [Import / Export]
+      operationId: exportAssetsCSVAlias
+      summary: Export assets as CSV (alias)
+      description: Alias of `GET /api/v1/export/assets.csv`; identical parameters and response.
+      parameters:
+        - $ref: '#/components/parameters/AssetQueryParam'
+        - $ref: '#/components/parameters/AssetTypeParam'
+        - $ref: '#/components/parameters/AssetStatusParam'
+        - $ref: '#/components/parameters/AssetTagParam'
+        - $ref: '#/components/parameters/AssetFiltersParam'
+        - $ref: '#/components/parameters/AssetSortParam'
+        - $ref: '#/components/parameters/AssetOrderParam'
+        - $ref: '#/components/parameters/ExportColumnsParam'
+      responses:
+        '200':
+          description: CSV file (`Content-Disposition` attachment).
+          content:
+            text/csv:
+              schema: {type: string}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '422': {$ref: '#/components/responses/UnprocessableEntity'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/v1/export/json:
+    get:
+      tags: [Import / Export]
+      operationId: exportAssetsJSONAlias
+      summary: Export assets as JSON (alias)
+      description: Alias of `GET /api/v1/export/assets.json`; identical parameters and response. `columns` has no effect.
+      parameters:
+        - $ref: '#/components/parameters/AssetQueryParam'
+        - $ref: '#/components/parameters/AssetTypeParam'
+        - $ref: '#/components/parameters/AssetStatusParam'
+        - $ref: '#/components/parameters/AssetTagParam'
+        - $ref: '#/components/parameters/AssetFiltersParam'
+        - $ref: '#/components/parameters/AssetSortParam'
+        - $ref: '#/components/parameters/AssetOrderParam'
+        - $ref: '#/components/parameters/ExportColumnsParam'
+      responses:
+        '200':
+          description: JSON export document.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetsExport'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '422': {$ref: '#/components/responses/UnprocessableEntity'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/v1/export/template:
+    get:
+      tags: [Import / Export]
+      operationId: exportTemplateDownload
+      summary: Export a template document over GET
+      description: |
+        Requires role `viewer`. GET-based alias of
+        `POST /api/v1/templates/export`; asset types are selected with the
+        `asset_type_ids` query parameter. The response is sent as a download
+        (`assetkit-template.json`).
+      parameters:
+        - $ref: '#/components/parameters/AssetTypeIdsQueryParam'
+      responses:
+        '200':
+          description: Exported template document.
+          headers:
+            Content-Disposition:
+              description: Attachment header (`assetkit-template.json`).
+              schema: {type: string}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TemplateDocument'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '422': {$ref: '#/components/responses/UnprocessableEntity'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/v1/export/assets.csv:
+    get:
+      tags: [Import / Export]
+      operationId: exportAssetsCSV
+      summary: Export assets as CSV
+      description: |
+        Accepts the same filters as `GET /api/v1/assets` plus `columns`.
+        The fixed leading columns are id, name, asset_type (display name),
+        status, description, tags, created_at, updated_at, last_inventory_at.
+        Without `columns`, the assigned custom fields of `type` are appended.
+      parameters:
+        - $ref: '#/components/parameters/AssetQueryParam'
+        - $ref: '#/components/parameters/AssetTypeParam'
+        - $ref: '#/components/parameters/AssetStatusParam'
+        - $ref: '#/components/parameters/AssetTagParam'
+        - $ref: '#/components/parameters/AssetFiltersParam'
+        - $ref: '#/components/parameters/AssetSortParam'
+        - $ref: '#/components/parameters/AssetOrderParam'
+        - $ref: '#/components/parameters/ExportColumnsParam'
+      responses:
+        '200':
+          description: CSV file (`Content-Disposition` attachment).
+          content:
+            text/csv:
+              schema: {type: string}
+              example: |
+                id,name,asset_type,status,description,tags,created_at,updated_at,last_inventory_at,manufacturer,model
+                6f1c2c9e-0a4b-4f4e-9a4e-5f4c2c9e0001,srv-web-01,Physischer Server,in_use,Web server,"[""production""]",2026-01-01T09:00:00Z,2026-01-15T10:30:00Z,,Dell,PowerEdge R650
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '422': {$ref: '#/components/responses/UnprocessableEntity'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/v1/export/assets.json:
+    get:
+      tags: [Import / Export]
+      operationId: exportAssetsJSON
+      summary: Export assets as JSON
+      description: Same filters as the asset list/CSV export. Returns all matching assets (up to 100000) in one document. `columns` is accepted for parity but has no effect because every asset includes all custom fields.
+      parameters:
+        - $ref: '#/components/parameters/AssetQueryParam'
+        - $ref: '#/components/parameters/AssetTypeParam'
+        - $ref: '#/components/parameters/AssetStatusParam'
+        - $ref: '#/components/parameters/AssetTagParam'
+        - $ref: '#/components/parameters/AssetFiltersParam'
+        - $ref: '#/components/parameters/AssetSortParam'
+        - $ref: '#/components/parameters/AssetOrderParam'
+        - $ref: '#/components/parameters/ExportColumnsParam'
+      responses:
+        '200':
+          description: JSON export document.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetsExport'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '422': {$ref: '#/components/responses/UnprocessableEntity'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/v1/import/csv/preview:
+    post:
+      tags: [Import / Export]
+      operationId: previewCSVImport
+      summary: Preview an uploaded CSV file
+      description: Requires role `editor`. Returns the detected/used columns, the first ten rows and the available asset types.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: {type: string, format: binary}
+                delimiter: {type: string, description: Single-character delimiter. Defaults to comma.}
+      responses:
+        '200':
+          description: CSV preview.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CsvPreview'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '422': {$ref: '#/components/responses/UnprocessableEntity'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/v1/import/csv:
+    post:
+      tags: [Import / Export]
+      operationId: importCSV
+      summary: Import assets from a CSV file
+      description: |
+        Requires role `editor`. The multipart `options` part is a JSON object
+        matching `CsvImportOptions`. Mapping targets are `name`, `description`,
+        `status`, `tags` or `field:<customFieldKey>`. A column mapped to `name`
+        is mandatory and all required fields of the type must be mapped.
+        `dry_run` only validates rows.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: {type: string, format: binary}
+                options:
+                  type: string
+                  description: JSON-serialised `CsvImportOptions` object.
+      responses:
+        '200':
+          description: Per-row import results.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ImportResult'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '422': {$ref: '#/components/responses/UnprocessableEntity'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/v1/import/json:
+    post:
+      tags: [Import / Export]
+      operationId: importJSON
+      summary: Import assets from JSON
+      description: |
+        Requires role `editor`. Accepts an array of asset objects or
+        `{"assets":[...],"dry_run":true}`. Assets with `source` and `external_id`
+        are upserted, all others are created. Maximum 5000 assets. The
+        `update_existing` flag is accepted for compatibility but does not change
+        this behaviour.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/JsonImportRequest'}
+      responses:
+        '200':
+          description: Per-asset import results.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ImportResult'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/UnprocessableEntity'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/v1/backups:
+    get:
+      tags: [Backups]
+      operationId: listBackups
+      summary: List backup archives
+      description: Requires role `admin`.
+      responses:
+        '200':
+          description: Backups and the backup directory.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BackupList'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/InternalError'}
+    post:
+      tags: [Backups]
+      operationId: createBackup
+      summary: Create a backup archive
+      description: Requires role `admin`. Creates a consistent SQLite snapshot plus attachments, config and manifest. Old archives are pruned by retention count.
+      responses:
+        '201':
+          description: Backup created.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BackupCreated'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/v1/backups/{name}/download:
+    get:
+      tags: [Backups]
+      operationId: downloadBackup
+      summary: Download a backup archive
+      description: Requires role `admin`. `name` must end in `.zip` and contain no path separators.
+      parameters:
+        - $ref: '#/components/parameters/BackupNamePath'
+      responses:
+        '200':
+          description: ZIP backup archive.
+          content:
+            application/zip:
+              schema: {type: string, format: binary}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/v1/backups/{name}:
+    delete:
+      tags: [Backups]
+      operationId: deleteBackup
+      summary: Delete a backup archive
+      description: Requires role `admin`.
+      parameters:
+        - $ref: '#/components/parameters/BackupNamePath'
+      responses:
+        '204': {description: Backup deleted.}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/v1/stats:
+    get:
+      tags: [Statistics]
+      operationId: getStats
+      summary: Dashboard statistics
+      responses:
+        '200':
+          description: Counters, assets by type and recent activity.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Stats'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/openapi.yaml:
+    get:
+      tags: [System]
+      operationId: getOpenAPISpec
+      summary: Download this OpenAPI specification
+      description: Returns the specification embedded in the AssetKit binary.
+      security: []
+      responses:
+        '200':
+          description: OpenAPI document.
+          content:
+            application/yaml:
+              schema: {type: string}
+
+  /swagger/:
+    get:
+      tags: [System]
+      operationId: getSwaggerUI
+      summary: Swagger UI
+      description: Static Swagger UI that renders `/api/openapi.yaml`. Public.
+      security: []
+      responses:
+        '200':
+          description: Swagger UI HTML and assets.
+          content:
+            text/html:
+              schema: {type: string}
+        '404':
+          description: Swagger UI asset not found.
+
+  /swagger:
+    get:
+      tags: [System]
+      operationId: redirectSwaggerUI
+      summary: Redirect to Swagger UI
+      description: Permanent-style redirect to `/swagger/`. Public.
+      security: []
+      responses:
+        '302':
+          description: Redirect to `/swagger/`.
+          headers:
+            Location:
+              schema: {type: string, example: /swagger/}
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: AssetKit API token
+      description: |
+        Token created by `POST /api/v1/tokens` (prefix `ak_`). Send as
+        `Authorization: Bearer ak_...`. Bearer requests are not subject to CSRF
+        checks. The effective role is limited by the token scope.
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: assetkit_session
+      description: |
+        Session cookie set by login/setup. Mutating requests (POST, PATCH, PUT,
+        DELETE) must additionally send `X-CSRF-Token` with the `csrf_token`
+        value from login/setup (also mirrored in the `assetkit_csrf` cookie).
+
+  parameters:
+    UserIdPath:
+      name: id
+      in: path
+      required: true
+      description: User UUID.
+      schema: {type: string, format: uuid}
+    TokenIdPath:
+      name: id
+      in: path
+      required: true
+      description: API token UUID.
+      schema: {type: string, format: uuid}
+    TagIdPath:
+      name: id
+      in: path
+      required: true
+      description: Tag UUID.
+      schema: {type: string, format: uuid}
+    ViewIdPath:
+      name: id
+      in: path
+      required: true
+      description: Saved view UUID (must belong to the current user).
+      schema: {type: string, format: uuid}
+    AttachmentIdPath:
+      name: id
+      in: path
+      required: true
+      description: Attachment UUID.
+      schema: {type: string, format: uuid}
+    KeyOrIdPath:
+      name: id
+      in: path
+      required: true
+      description: Resource UUID or API key.
+      schema: {type: string}
+    AssetIdPath:
+      name: id
+      in: path
+      required: true
+      description: Asset UUID or exact asset name.
+      schema: {type: string}
+    IdentifierIdPath:
+      name: extID
+      in: path
+      required: true
+      description: UUID of the external identifier record (not the external_id value).
+      schema: {type: string, format: uuid}
+    TemplateIdPath:
+      name: id
+      in: path
+      required: true
+      description: Template UUID or built-in ID such as `builtin:standard-infrastructure`.
+      schema: {type: string}
+    BackupNamePath:
+      name: name
+      in: path
+      required: true
+      description: Backup archive filename ending in `.zip`.
+      schema: {type: string, example: assetkit-backup-20260115-030000.zip}
+    PageParam:
+      name: page
+      in: query
+      required: false
+      description: Page number. Values below 1 are clamped to 1.
+      schema: {type: integer, minimum: 1, default: 1}
+    PerPageParam:
+      name: per_page
+      in: query
+      required: false
+      description: Page size. Defaults to 25; values above 200 are capped at 200.
+      schema: {type: integer, minimum: 1, maximum: 200, default: 25}
+    AssetQueryParam:
+      name: q
+      in: query
+      required: false
+      description: Free-text search over name, description, external identifiers, custom field values and tags.
+      schema: {type: string}
+    AssetTypeParam:
+      name: type
+      in: query
+      required: false
+      description: Asset type key or UUID.
+      schema: {type: string}
+    AssetStatusParam:
+      name: status
+      in: query
+      required: false
+      description: Exact asset status key.
+      schema: {type: string}
+    AssetTagParam:
+      name: tag
+      in: query
+      required: false
+      description: Exact tag name (case-insensitive).
+      schema: {type: string}
+    AssetFiltersParam:
+      name: filters
+      in: query
+      required: false
+      description: |
+        URL-encoded JSON array of filter objects, maximum 50. Example:
+        `[{"field":"ram_mb","op":"gte","value":16}]`. Core fields are id, name,
+        description, status, created_at, updated_at, last_inventory_at,
+        asset_type and tags; every other field must be a custom field key.
+      schema: {type: string}
+      example: '[{"field":"ram_mb","op":"gte","value":16}]'
+    AssetSortParam:
+      name: sort
+      in: query
+      required: false
+      description: |
+        Sort field. Core values are name, created_at, updated_at, status,
+        asset_type, last_inventory_at. Custom field keys are allowed; unknown
+        fields fall back to updated_at. Prefix with `-` to force descending
+        order.
+      schema: {type: string, default: updated_at}
+    AssetOrderParam:
+      name: order
+      in: query
+      required: false
+      description: Sort direction. `asc` and `desc` are valid; anything else falls back to `asc`.
+      schema: {type: string, enum: [asc, desc], default: asc}
+    ExportColumnsParam:
+      name: columns
+      in: query
+      required: false
+      description: Comma-separated custom field keys appended after the fixed columns of the CSV export. Accepted but ignored by the JSON export, which always includes all fields.
+      schema: {type: string, example: manufacturer,model,ram_mb}
+    AssetTypeIdsQueryParam:
+      name: asset_type_ids
+      in: query
+      required: false
+      description: Comma-separated asset type UUIDs or keys for template export.
+      schema: {type: string}
+    DetachRefsParam:
+      name: detach_refs
+      in: query
+      required: false
+      description: Set to `true`/`1` to clear incoming asset references instead of failing with 409.
+      schema: {type: boolean, default: false}
+    ForceParam:
+      name: force
+      in: query
+      required: false
+      description: Set to `true`/`1` to delete an in-use custom field including its values and attachments.
+      schema: {type: boolean, default: false}
+
+  responses:
+    BadRequest:
+      description: Malformed request (invalid JSON, empty body, missing multipart part, `bad_request`).
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    Unauthorized:
+      description: Missing, invalid or expired session/token (`unauthorized`).
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    Forbidden:
+      description: Insufficient role, missing/invalid CSRF token or disabled account (`forbidden`, `csrf_failed`, `account_disabled`).
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    NotFound:
+      description: Resource or endpoint not found (`not_found`).
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    Conflict:
+      description: State conflict (`conflict`, `setup_required`, `field_in_use`, `template_conflicts`, `merge_conflicts`). `details` may carry structured information.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    UnprocessableEntity:
+      description: Validation failed (`validation_error`); `details` is usually a list of `ValidationProblem` objects.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    TooManyRequests:
+      description: Login rate limit exceeded (`rate_limited`).
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    PayloadTooLarge:
+      description: Request body or uploaded file exceeds the configured limit (`payload_too_large`).
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    InternalError:
+      description: Unexpected server error (`internal_error`).
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+
+  schemas:
+    ErrorBody:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          description: Stable machine-readable error code.
+          example: validation_error
+        message:
+          type: string
+          description: Human-readable message.
+        details:
+          description: Optional structured details (array of ValidationProblem objects, conflict metadata or object).
+      additionalProperties: true
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: {$ref: '#/components/schemas/ErrorBody'}
+      example:
+        error:
+          code: validation_error
+          message: validation failed
+          details:
+            - {field: name, message: is required}
+    ValidationProblem:
+      type: object
+      required: [message]
+      description: One validation issue. `field` names the input property; `column` names a table column for table custom fields.
+      properties:
+        field: {type: string}
+        column: {type: string}
+        message: {type: string}
+      additionalProperties: true
+    PageMeta:
+      type: object
+      required: [total, page, per_page, pages]
+      properties:
+        total: {type: integer, minimum: 0}
+        page: {type: integer, minimum: 1}
+        per_page: {type: integer, minimum: 0}
+        pages: {type: integer, minimum: 0}
+
+    User:
+      type: object
+      required: [id, username, display_name, role, active, created_at, updated_at]
+      properties:
+        id: {type: string, format: uuid}
+        username: {type: string, pattern: '^[A-Za-z0-9._-]{3,64}$'}
+        display_name: {type: string}
+        role: {type: string, enum: [admin, editor, viewer]}
+        active: {type: boolean}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        last_login_at: {type: string, format: date-time, nullable: true}
+    UserPage:
+      allOf:
+        - $ref: '#/components/schemas/PageMeta'
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items: {$ref: '#/components/schemas/User'}
+    UserCreateRequest:
+      type: object
+      required: [username, password, role]
+      properties:
+        username: {type: string, pattern: '^[A-Za-z0-9._-]{3,64}$'}
+        password: {type: string, minLength: 10, maxLength: 512}
+        display_name: {type: string}
+        role: {type: string, enum: [admin, editor, viewer]}
+        active: {type: boolean, default: true}
+      additionalProperties: false
+    UserUpdateRequest:
+      type: object
+      properties:
+        display_name: {type: string}
+        role: {type: string, enum: [admin, editor, viewer]}
+        active: {type: boolean}
+        password: {type: string, minLength: 10, maxLength: 512}
+      additionalProperties: false
+
+    LoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username: {type: string}
+        password: {type: string}
+      additionalProperties: false
+    LoginResult:
+      type: object
+      required: [user, csrf_token]
+      properties:
+        user: {$ref: '#/components/schemas/User'}
+        csrf_token: {type: string, description: Value for the X-CSRF-Token header.}
+    MeResult:
+      type: object
+      required: [user, csrf_token, via, app_name, statuses]
+      properties:
+        user: {$ref: '#/components/schemas/User'}
+        csrf_token: {type: string, description: Empty string when authenticated with a Bearer token.}
+        via: {type: string, enum: [session, token]}
+        app_name: {type: string}
+        statuses:
+          type: array
+          items: {$ref: '#/components/schemas/AssetStatus'}
+    PasswordChangeRequest:
+      type: object
+      required: [current_password, new_password]
+      properties:
+        current_password: {type: string}
+        new_password: {type: string, minLength: 10, maxLength: 512}
+      additionalProperties: false
+    OkResult:
+      type: object
+      required: [status]
+      properties:
+        status: {type: string, example: ok}
+
+    SetupRequest:
+      type: object
+      required: [admin]
+      properties:
+        admin:
+          type: object
+          required: [username, password]
+          properties:
+            username: {type: string, pattern: '^[A-Za-z0-9._-]{3,64}$'}
+            password: {type: string, minLength: 10, maxLength: 512}
+            display_name: {type: string}
+          additionalProperties: false
+        settings:
+          type: object
+          additionalProperties: {type: string}
+          description: Optional settings map. `app_name`, `public_url` and `asset_statuses` (JSON array string) are recognised.
+        template_ids:
+          type: array
+          description: Built-in template IDs such as `builtin:standard-infrastructure`.
+          items: {type: string}
+        templates:
+          type: array
+          description: Inline template documents to import.
+          items:
+            type: object
+            required: [name, content]
+            properties:
+              name: {type: string}
+              content: {$ref: '#/components/schemas/TemplateDocument'}
+      additionalProperties: false
+    SetupState:
+      type: object
+      required: [setup_required, app_name, version, templates, default_statuses]
+      properties:
+        setup_required: {type: boolean}
+        app_name: {type: string}
+        version: {type: string}
+        templates:
+          type: array
+          items: {$ref: '#/components/schemas/BuiltinTemplateSummary'}
+        default_statuses:
+          type: array
+          items: {$ref: '#/components/schemas/AssetStatus'}
+    BuiltinTemplateSummary:
+      type: object
+      required: [id, name, description, author, version, field_count, asset_type_count, asset_types]
+      properties:
+        id: {type: string, example: 'builtin:standard-infrastructure'}
+        name: {type: string}
+        description: {type: string}
+        author: {type: string}
+        version: {type: string}
+        field_count: {type: integer}
+        asset_type_count: {type: integer}
+        asset_types:
+          type: array
+          items: {type: string}
+    SetupResult:
+      type: object
+      required: [status, user, csrf_token, template_reports]
+      properties:
+        status: {type: string, example: ok}
+        user:
+          type: object
+          required: [id, username, role]
+          properties:
+            id: {type: string, format: uuid}
+            username: {type: string}
+            role: {type: string, example: admin}
+        csrf_token: {type: string}
+        template_reports:
+          type: array
+          items: {$ref: '#/components/schemas/TemplateReport'}
+    Health:
+      type: object
+      required: [status, version, time, database]
+      properties:
+        status: {type: string, enum: [ok, degraded]}
+        version: {type: string}
+        time: {type: string, format: date-time}
+        database: {type: string, description: '"ok", "unavailable" or an error message.'}
+        schema_version: {type: integer}
+    Meta:
+      type: object
+      required: [name, version, setup_required, api_version]
+      properties:
+        name: {type: string}
+        version: {type: string}
+        setup_required: {type: boolean}
+        api_version: {type: string, example: v1}
+
+    ApiToken:
+      type: object
+      required: [id, name, user_id, scope, prefix, created_at, active]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string, maxLength: 120}
+        user_id: {type: string, format: uuid}
+        username: {type: string}
+        scope: {type: string, enum: [read, write, admin]}
+        prefix: {type: string, example: ak_AbCdEfGh}
+        created_at: {type: string, format: date-time}
+        expires_at: {type: string, format: date-time, nullable: true}
+        last_used_at: {type: string, format: date-time, nullable: true}
+        active: {type: boolean}
+    ApiTokenPage:
+      allOf:
+        - $ref: '#/components/schemas/PageMeta'
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items: {$ref: '#/components/schemas/ApiToken'}
+    ApiTokenCreateRequest:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string, maxLength: 120}
+        scope: {type: string, enum: [read, write, admin], default: write}
+        expires_at: {type: string, description: 'RFC 3339 timestamp in the future; omit, null or an empty string for no expiry.'}
+        user_id: {type: string, format: uuid, description: Only administrators may create tokens for other users.}
+      additionalProperties: false
+    ApiTokenCreated:
+      allOf:
+        - $ref: '#/components/schemas/ApiToken'
+        - type: object
+          required: [token, notice]
+          properties:
+            token: {type: string, description: Plaintext token, shown only once.}
+            notice: {type: string, example: 'Store this token now. It will not be shown again.'}
+    ApiTokenUpdateRequest:
+      type: object
+      properties:
+        name: {type: string, maxLength: 120}
+        scope: {type: string, enum: [read, write, admin]}
+        active: {type: boolean}
+        expires_at: {type: string, description: RFC 3339 timestamp or empty string to remove the expiry.}
+      additionalProperties: false
+
+    AssetStatus:
+      type: object
+      required: [key, label]
+      properties:
+        key: {type: string}
+        label: {type: string}
+        color: {type: string, example: '#2e7d32'}
+    Settings:
+      type: object
+      required: [app_name, public_url, asset_statuses, setup_completed_at, version, data_dir, backups_directory, backup_enabled, backup_schedule, backup_retention, history_retention_days, max_upload_mb, request_limit_mb, session_hours]
+      properties:
+        app_name: {type: string}
+        public_url: {type: string}
+        asset_statuses:
+          type: array
+          items: {$ref: '#/components/schemas/AssetStatus'}
+        setup_completed_at: {type: string}
+        version: {type: string}
+        data_dir: {type: string}
+        backups_directory: {type: string}
+        backup_enabled: {type: boolean}
+        backup_schedule: {type: string, example: '0 3 * * *'}
+        backup_retention: {type: integer}
+        history_retention_days: {type: integer}
+        max_upload_mb: {type: integer}
+        request_limit_mb: {type: integer}
+        session_hours: {type: integer}
+    SettingsUpdate:
+      type: object
+      properties:
+        app_name: {type: string, maxLength: 64}
+        public_url: {type: string, description: Empty or an http(s) URL.}
+        asset_statuses:
+          type: array
+          minItems: 1
+          items: {$ref: '#/components/schemas/AssetStatus'}
+      additionalProperties: false
+
+    AssetType:
+      type: object
+      required: [id, key, name, description, icon, position, created_at, updated_at, field_count, asset_count]
+      properties:
+        id: {type: string, format: uuid}
+        key: {type: string, pattern: '^[a-z][a-z0-9_]*$'}
+        name: {type: string, maxLength: 120}
+        description: {type: string}
+        icon: {type: string}
+        position: {type: integer}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        field_count: {type: integer}
+        asset_count: {type: integer}
+        fields:
+          type: array
+          description: Present on GET by id, PATCH and PUT /fields; omitted in the list endpoint.
+          items: {$ref: '#/components/schemas/AssetTypeField'}
+    AssetTypeField:
+      type: object
+      required: [field_id, key, label, type, required, position, history_enabled]
+      properties:
+        field_id: {type: string, format: uuid}
+        key: {type: string}
+        label: {type: string}
+        type: {type: string, enum: [text, textarea, integer, decimal, boolean, date, datetime, select, multiselect, url, ip, mac, json, asset_ref, asset_refs, table, attachment]}
+        required: {type: boolean}
+        position: {type: integer}
+        unit: {type: string}
+        help_text: {type: string}
+        description: {type: string}
+        history_enabled: {type: boolean}
+        validation:
+          type: object
+          additionalProperties: true
+          description: Datentypabhängige Regeln (z. B. options, min, max, allowed_asset_types).
+        columns:
+          type: array
+          description: Spaltendefinitionen für Felder vom Typ "table".
+          items: {$ref: '#/components/schemas/TableColumn'}
+    AssetTypePage:
+      allOf:
+        - $ref: '#/components/schemas/PageMeta'
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items: {$ref: '#/components/schemas/AssetType'}
+    AssetTypeCreateRequest:
+      type: object
+      required: [key, name]
+      properties:
+        key: {type: string, pattern: '^[a-z][a-z0-9_]*$', description: Immutable API key.}
+        name: {type: string, maxLength: 120}
+        description: {type: string}
+        icon: {type: string}
+        position: {type: integer}
+      additionalProperties: false
+    AssetTypeUpdateRequest:
+      type: object
+      properties:
+        name: {type: string}
+        description: {type: string}
+        icon: {type: string}
+        position: {type: integer}
+      additionalProperties: false
+    SetAssetTypeFieldsRequest:
+      type: object
+      required: [fields]
+      properties:
+        fields:
+          type: array
+          description: Replaces the complete assignment list.
+          items:
+            type: object
+            required: [field, required]
+            properties:
+              field: {type: string, description: Custom field UUID or key.}
+              required: {type: boolean}
+              position: {type: integer, description: Defaults to (index + 1) * 10.}
+            additionalProperties: false
+      additionalProperties: false
+
+    TableColumn:
+      type: object
+      required: [key, label, type, required]
+      properties:
+        key: {type: string}
+        label: {type: string}
+        type: {type: string, enum: [text, textarea, integer, decimal, boolean, date, select, asset_ref]}
+        required: {type: boolean}
+        validation:
+          type: object
+          additionalProperties: true
+          description: Type-specific rules such as options, min/max or max_length.
+      additionalProperties: false
+    CustomField:
+      type: object
+      required: [id, key, label, type, description, help_text, unit, validation, history_enabled, position, created_at, updated_at]
+      properties:
+        id: {type: string, format: uuid}
+        key: {type: string, pattern: '^[a-z][a-z0-9_]{0,62}$'}
+        label: {type: string}
+        type: {type: string, enum: [text, textarea, integer, decimal, boolean, date, datetime, select, multiselect, url, ip, mac, json, asset_ref, asset_refs, table, attachment]}
+        description: {type: string}
+        help_text: {type: string}
+        default_value:
+          description: Canonical JSON default value. Omitted when no default is configured.
+        unit: {type: string}
+        validation:
+          type: object
+          additionalProperties: true
+          description: |
+            Rules depend on the type: min_length, max_length, regex; min, max,
+            decimals; options, max_items; allowed_asset_types; schemes;
+            version; allowed_extensions, max_size_mb.
+        columns:
+          type: array
+          description: Present for table fields.
+          items: {$ref: '#/components/schemas/TableColumn'}
+        history_enabled: {type: boolean}
+        position: {type: integer}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        usage_count: {type: integer, description: Number of asset types using this field.}
+    CustomFieldPage:
+      allOf:
+        - $ref: '#/components/schemas/PageMeta'
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items: {$ref: '#/components/schemas/CustomField'}
+    CustomFieldCreateRequest:
+      type: object
+      required: [key, label, type]
+      properties:
+        key: {type: string, pattern: '^[a-z][a-z0-9_]{0,62}$', description: Immutable API key.}
+        label: {type: string}
+        type: {type: string, enum: [text, textarea, integer, decimal, boolean, date, datetime, select, multiselect, url, ip, mac, json, asset_ref, asset_refs, table, attachment]}
+        description: {type: string}
+        help_text: {type: string}
+        unit: {type: string}
+        default_value: {description: Canonical JSON value validated against the field type.}
+        validation: {type: object, additionalProperties: true}
+        columns: {type: array, items: {$ref: '#/components/schemas/TableColumn'}}
+        history_enabled: {type: boolean, default: true}
+        position: {type: integer}
+      additionalProperties: false
+    CustomFieldUpdateRequest:
+      type: object
+      properties:
+        key: {type: string, description: Must be omitted or identical to the existing key.}
+        label: {type: string}
+        type: {type: string, enum: [text, textarea, integer, decimal, boolean, date, datetime, select, multiselect, url, ip, mac, json, asset_ref, asset_refs, table, attachment]}
+        description: {type: string, description: Empty strings do not clear the existing value.}
+        help_text: {type: string}
+        unit: {type: string}
+        default_value: {description: Canonical JSON value; null clears the default.}
+        validation: {type: object, additionalProperties: true}
+        columns: {type: array, items: {$ref: '#/components/schemas/TableColumn'}}
+        history_enabled: {type: boolean}
+        position: {type: integer}
+      additionalProperties: false
+
+    Asset:
+      type: object
+      required: [id, name, asset_type, asset_type_id, asset_type_name, description, status, tags, fields, external_identifiers, created_at, updated_at, attachment_count]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string, maxLength: 300}
+        asset_type: {type: string, pattern: '^[a-z][a-z0-9_]*$', description: Asset type key.}
+        asset_type_id: {type: string, format: uuid}
+        asset_type_name: {type: string}
+        description: {type: string}
+        status: {type: string, maxLength: 64}
+        tags:
+          type: array
+          items: {type: string}
+        fields:
+          type: object
+          additionalProperties: true
+          description: |
+            Map of custom field key to canonical value. Type-dependent: strings
+            for text/select/date/ip/mac/url/asset_ref, numbers for
+            integer/decimal, booleans, arrays for multiselect/asset_refs/
+            attachment IDs, arrays of row objects for table fields.
+        external_identifiers:
+          type: array
+          items: {$ref: '#/components/schemas/ExternalIdentifier'}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        last_inventory_at: {type: string, format: date-time, nullable: true}
+        inventory_source: {type: string, nullable: true}
+        attachment_count: {type: integer}
+      example:
+        id: 6f1c2c9e-0a4b-4f4e-9a4e-5f4c2c9e0001
+        name: srv-web-01
+        asset_type: physical_server
+        asset_type_id: 2b6a8d2e-1c3f-4e5a-8b7c-9d0e1f2a3b4c
+        asset_type_name: Physischer Server
+        description: Web server in rack 12
+        status: in_use
+        tags: [production, rack-12]
+        fields:
+          manufacturer: Dell
+          model: PowerEdge R650
+          cpu_cores: 32
+          ram_mb: 131072
+          ip_address: 10.0.0.11
+        external_identifiers:
+          - {id: 7a8b9c0d-1e2f-3a4b-5c6d-7e8f9a0b1c2d, source: ansible, external_id: srv-web-01, created_at: '2026-01-15T10:30:00Z'}
+        created_at: '2026-01-01T09:00:00Z'
+        updated_at: '2026-01-15T10:30:00Z'
+        last_inventory_at: '2026-01-15T10:30:00Z'
+        inventory_source: ansible
+        attachment_count: 0
+    AssetSummary:
+      type: object
+      required: [id, name, asset_type, asset_type_name, status, description, tags, fields, created_at, updated_at]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        asset_type: {type: string}
+        asset_type_name: {type: string}
+        status: {type: string}
+        description: {type: string}
+        tags:
+          type: array
+          items: {type: string}
+        fields:
+          type: object
+          additionalProperties: true
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        last_inventory_at: {type: string, format: date-time, nullable: true}
+        inventory_source: {type: string, nullable: true}
+    AssetPage:
+      allOf:
+        - $ref: '#/components/schemas/PageMeta'
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items: {$ref: '#/components/schemas/AssetSummary'}
+    ExternalIdentifier:
+      type: object
+      required: [source, external_id]
+      properties:
+        id: {type: string, format: uuid}
+        source: {type: string, maxLength: 120}
+        external_id: {type: string, maxLength: 255}
+        created_at: {type: string, format: date-time}
+    ExternalIdentifierInput:
+      type: object
+      required: [source, external_id]
+      properties:
+        source: {type: string, maxLength: 120}
+        external_id: {type: string, maxLength: 255}
+      additionalProperties: false
+    AssetWriteRequest:
+      type: object
+      description: |
+        Allowed asset write properties. `name` and one of `asset_type` or
+        `asset_type_id` are required on create; on PATCH every property is
+        optional. Unknown properties and custom field keys not assigned to the
+        asset type are rejected with 422. `source` and `external_id` are used by
+        create/upsert and ignored by PATCH.
+      properties:
+        name: {type: string, maxLength: 300}
+        asset_type: {type: string, description: Asset type key (or UUID; `asset_type_id` is an alias).}
+        asset_type_id: {type: string, description: Asset type UUID or key; alternative to `asset_type`.}
+        description: {type: string}
+        status: {type: string, maxLength: 64, default: in_use}
+        tags:
+          type: array
+          items: {type: string, maxLength: 64}
+        fields:
+          type: object
+          additionalProperties: true
+          description: Custom field key to canonical value; `null` clears a value.
+        external_identifiers:
+          type: array
+          items: {$ref: '#/components/schemas/ExternalIdentifierInput'}
+        source: {type: string, maxLength: 120}
+        external_id: {type: string, maxLength: 255}
+      additionalProperties: false
+    AssetCreateRequest:
+      allOf:
+        - $ref: '#/components/schemas/AssetWriteRequest'
+        - type: object
+          required: [name]
+          anyOf:
+            - required: [asset_type]
+            - required: [asset_type_id]
+    AssetUpsertRequest:
+      allOf:
+        - $ref: '#/components/schemas/AssetWriteRequest'
+        - type: object
+          required: [source, external_id]
+          description: For a new asset `name` and `asset_type` are additionally required; existing assets accept any subset.
+    BulkUpsertRequest:
+      oneOf:
+        - type: array
+          minItems: 1
+          maxItems: 1000
+          items: {$ref: '#/components/schemas/AssetUpsertRequest'}
+        - type: object
+          required: [assets]
+          properties:
+            assets:
+              type: array
+              minItems: 1
+              maxItems: 1000
+              items: {$ref: '#/components/schemas/AssetUpsertRequest'}
+    BulkUpsertResult:
+      type: object
+      required: [total, created, updated, unchanged, failed, results]
+      properties:
+        total: {type: integer}
+        created: {type: integer}
+        updated: {type: integer}
+        unchanged: {type: integer}
+        failed: {type: integer}
+        results:
+          type: array
+          items: {$ref: '#/components/schemas/BulkUpsertRowResult'}
+    BulkUpsertRowResult:
+      type: object
+      required: [index, status]
+      properties:
+        index: {type: integer}
+        status: {type: string, enum: [created, updated, unchanged, error]}
+        id: {type: string, format: uuid}
+        source: {type: string}
+        external_id: {type: string}
+        error: {$ref: '#/components/schemas/ErrorBody'}
+
+    HistoryEntry:
+      type: object
+      required: [id, asset_id, field, label, old_value, new_value, changed_at, actor, actor_type, change_type]
+      properties:
+        id: {type: integer, format: int64}
+        asset_id: {type: string, format: uuid}
+        field: {type: string, description: Custom field key or core field name.}
+        label: {type: string}
+        old_value: {type: string, nullable: true, description: JSON-encoded previous value.}
+        new_value: {type: string, nullable: true, description: JSON-encoded new value.}
+        changed_at: {type: string, format: date-time}
+        actor_id: {type: string, format: uuid}
+        actor: {type: string}
+        actor_type: {type: string, enum: [session, token, system]}
+        source: {type: string, description: Inventory source for upsert/import writes.}
+        change_type:
+          type: string
+          description: |
+            create, update, reference_detached, merge, attachment_added,
+            attachment_removed.
+    HistoryPage:
+      allOf:
+        - $ref: '#/components/schemas/PageMeta'
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items: {$ref: '#/components/schemas/HistoryEntry'}
+    ReferenceInfo:
+      type: object
+      required: [asset_id, asset_name, asset_type, field, label, field_type]
+      properties:
+        asset_id: {type: string, format: uuid}
+        asset_name: {type: string}
+        asset_type: {type: string, description: Display name of the referenced asset's type.}
+        field: {type: string}
+        label: {type: string}
+        field_type: {type: string, enum: [asset_ref, asset_refs]}
+    ReferencesResult:
+      type: object
+      required: [asset_id, references]
+      properties:
+        asset_id: {type: string, format: uuid}
+        references:
+          type: array
+          items: {$ref: '#/components/schemas/ReferenceInfo'}
+    BacklinksResult:
+      type: object
+      required: [asset_id, backlinks]
+      properties:
+        asset_id: {type: string, format: uuid}
+        backlinks:
+          type: array
+          items: {$ref: '#/components/schemas/ReferenceInfo'}
+    IdentifiersResult:
+      type: object
+      required: [asset_id, items]
+      properties:
+        asset_id: {type: string, format: uuid}
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/ExternalIdentifier'}
+    IdentifierRequest:
+      type: object
+      required: [source, external_id]
+      properties:
+        source: {type: string, maxLength: 120}
+        external_id: {type: string, maxLength: 255}
+      additionalProperties: false
+    MergeConflict:
+      type: object
+      required: [field, label, target_value, source_value]
+      properties:
+        field: {type: string}
+        label: {type: string}
+        target_value: {description: Current value on the target asset.}
+        source_value: {description: Value from the source asset.}
+    MergeRequest:
+      type: object
+      required: [source_asset_id]
+      properties:
+        source_asset_id: {type: string, format: uuid}
+        resolutions:
+          type: object
+          additionalProperties: {type: string, enum: [source, target]}
+          description: Field key to winning side.
+      additionalProperties: false
+    MergeResult:
+      type: object
+      required: [status, target_id, source_id, conflicts, attachments]
+      properties:
+        status: {type: string, example: merged}
+        target_id: {type: string, format: uuid}
+        source_id: {type: string, format: uuid}
+        conflicts:
+          type: array
+          items: {$ref: '#/components/schemas/MergeConflict'}
+        attachments: {type: integer}
+
+    Attachment:
+      type: object
+      required: [id, asset_id, filename, size, mime, created_at, created_by]
+      properties:
+        id: {type: string, format: uuid}
+        asset_id: {type: string, format: uuid}
+        field_id: {type: string, format: uuid}
+        field_key: {type: string}
+        filename: {type: string}
+        size: {type: integer, format: int64}
+        mime: {type: string}
+        created_at: {type: string, format: date-time}
+        created_by: {type: string}
+        download_url: {type: string, example: /api/v1/attachments/0f8fad5b-d9cb-469f-a165-70867728950e/download}
+    AttachmentList:
+      type: object
+      required: [asset_id, items]
+      properties:
+        asset_id: {type: string, format: uuid}
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/Attachment'}
+
+    Tag:
+      type: object
+      required: [id, name]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string, maxLength: 64}
+        created_at: {type: string, format: date-time}
+        asset_count: {type: integer}
+    TagPage:
+      allOf:
+        - $ref: '#/components/schemas/PageMeta'
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items: {$ref: '#/components/schemas/Tag'}
+    TagRequest:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 64}
+      additionalProperties: false
+
+    SavedView:
+      type: object
+      required: [id, user_id, name, config, created_at, updated_at]
+      properties:
+        id: {type: string, format: uuid}
+        user_id: {type: string, format: uuid}
+        name: {type: string, maxLength: 120}
+        config:
+          type: object
+          additionalProperties: true
+          description: Opaque table configuration (filters, sort, columns, ...).
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    SavedViewPage:
+      allOf:
+        - $ref: '#/components/schemas/PageMeta'
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items: {$ref: '#/components/schemas/SavedView'}
+    SavedViewRequest:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string, maxLength: 120}
+        config: {type: object, additionalProperties: true}
+      additionalProperties: false
+
+    Template:
+      type: object
+      required: [id, name, description, author, version, format_version, builtin]
+      properties:
+        id: {type: string, example: 'builtin:standard-infrastructure'}
+        name: {type: string}
+        description: {type: string}
+        author: {type: string}
+        version: {type: string}
+        format_version: {type: integer, enum: [1]}
+        builtin: {type: boolean}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        field_count: {type: integer}
+        asset_type_count: {type: integer}
+    TemplatePage:
+      allOf:
+        - $ref: '#/components/schemas/PageMeta'
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items: {$ref: '#/components/schemas/Template'}
+    TemplateDetail:
+      type: object
+      required: [id, builtin, content, name, description, author, version]
+      properties:
+        id: {type: string}
+        builtin: {type: boolean}
+        content: {$ref: '#/components/schemas/TemplateDocument'}
+        name: {type: string}
+        description: {type: string}
+        author: {type: string}
+        version: {type: string}
+    TemplateDocument:
+      type: object
+      required: [format_version, name, custom_fields, asset_types]
+      properties:
+        format_version: {type: integer, enum: [1], default: 1}
+        name: {type: string}
+        description: {type: string}
+        author: {type: string}
+        version: {type: string}
+        custom_fields:
+          type: array
+          items: {$ref: '#/components/schemas/TemplateField'}
+        asset_types:
+          type: array
+          items: {$ref: '#/components/schemas/TemplateAssetType'}
+    TemplateField:
+      type: object
+      required: [key, label, type]
+      properties:
+        key: {type: string, pattern: '^[a-z][a-z0-9_]{0,62}$'}
+        label: {type: string}
+        type: {type: string, enum: [text, textarea, integer, decimal, boolean, date, datetime, select, multiselect, url, ip, mac, json, asset_ref, asset_refs, table, attachment]}
+        description: {type: string}
+        help_text: {type: string}
+        unit: {type: string}
+        default_value: {description: Canonical JSON default value.}
+        validation: {type: object, additionalProperties: true}
+        columns: {type: array, items: {$ref: '#/components/schemas/TableColumn'}}
+        history_enabled: {type: boolean}
+        position: {type: integer}
+    TemplateAssetType:
+      type: object
+      required: [key, name, fields]
+      properties:
+        key: {type: string, pattern: '^[a-z][a-z0-9_]*$'}
+        name: {type: string}
+        description: {type: string}
+        icon: {type: string}
+        position: {type: integer}
+        fields:
+          type: array
+          items: {$ref: '#/components/schemas/TemplateFieldAssignment'}
+    TemplateFieldAssignment:
+      type: object
+      required: [field, required]
+      properties:
+        field: {type: string}
+        required: {type: boolean}
+        position: {type: integer}
+    TemplateRequest:
+      type: object
+      required: [content]
+      properties:
+        content: {$ref: '#/components/schemas/TemplateDocument'}
+        resolutions:
+          type: object
+          additionalProperties: {type: string, enum: [skip, reuse, overwrite]}
+          description: Resolution keyed by field key or `type:<assetTypeKey>`.
+        save: {type: boolean, default: true, description: Also store the template after a successful import.}
+      additionalProperties: false
+    TemplateReport:
+      type: object
+      required: [template, created_fields, reused_fields, overwritten_fields, skipped_fields, created_asset_types, reused_asset_types, skipped_asset_types, conflicts]
+      properties:
+        template: {type: string}
+        created_fields: {type: array, items: {type: string}}
+        reused_fields: {type: array, items: {type: string}}
+        overwritten_fields: {type: array, items: {type: string}}
+        skipped_fields: {type: array, items: {type: string}}
+        created_asset_types: {type: array, items: {type: string}}
+        reused_asset_types: {type: array, items: {type: string}}
+        skipped_asset_types: {type: array, items: {type: string}}
+        conflicts:
+          type: array
+          items: {$ref: '#/components/schemas/TemplateConflict'}
+    TemplateConflict:
+      type: object
+      required: [kind, key, message]
+      properties:
+        kind: {type: string, enum: [field, asset_type]}
+        key: {type: string}
+        message: {type: string}
+    TemplateValidateResult:
+      type: object
+      required: [valid, template, report, conflicts]
+      properties:
+        valid: {type: boolean}
+        template: {type: string}
+        report: {$ref: '#/components/schemas/TemplateReport'}
+        conflicts:
+          type: array
+          items: {$ref: '#/components/schemas/TemplateConflict'}
+    TemplateImportResult:
+      type: object
+      required: [status, report]
+      properties:
+        status: {type: string, example: imported}
+        report: {$ref: '#/components/schemas/TemplateReport'}
+    TemplateExportRequest:
+      type: object
+      properties:
+        asset_type_ids:
+          type: array
+          items: {type: string}
+      additionalProperties: false
+
+    AssetsExport:
+      type: object
+      required: [exported_at, count, assets]
+      properties:
+        exported_at: {type: string, format: date-time}
+        count: {type: integer}
+        assets:
+          type: array
+          items: {$ref: '#/components/schemas/AssetSummary'}
+    CsvPreview:
+      type: object
+      required: [columns, preview, row_count, delimiter, asset_types]
+      properties:
+        columns:
+          type: array
+          items: {type: string}
+        preview:
+          type: array
+          items:
+            type: object
+            additionalProperties: {type: string}
+        row_count: {type: integer}
+        delimiter: {type: string}
+        asset_types:
+          type: array
+          items: {$ref: '#/components/schemas/AssetTypeRef'}
+    AssetTypeRef:
+      type: object
+      required: [key, name]
+      properties:
+        key: {type: string}
+        name: {type: string}
+    CsvImportOptions:
+      type: object
+      required: [asset_type, mapping]
+      properties:
+        asset_type: {type: string, description: Asset type key or UUID.}
+        mapping:
+          type: object
+          additionalProperties: {type: string}
+          description: CSV column to `name`, `description`, `status`, `tags` or `field:<customFieldKey>`.
+        source: {type: string, description: Required together with external_id_column when update_existing is true.}
+        external_id_column: {type: string}
+        update_existing: {type: boolean, default: false}
+        dry_run: {type: boolean, default: false}
+        delimiter: {type: string}
+        tags_separator: {type: string, default: ','}
+      additionalProperties: false
+    ImportResult:
+      type: object
+      required: [total, created, updated, failed, dry_run, results]
+      properties:
+        total: {type: integer}
+        created: {type: integer}
+        updated: {type: integer}
+        failed: {type: integer}
+        dry_run: {type: boolean}
+        results:
+          type: array
+          items: {$ref: '#/components/schemas/ImportRowResult'}
+    ImportRowResult:
+      type: object
+      required: [status]
+      properties:
+        row: {type: integer, description: CSV row number (1-based including header).}
+        index: {type: integer, description: JSON import index (0-based).}
+        status: {type: string, enum: [created, updated, unchanged, valid, error]}
+        id: {type: string, format: uuid}
+        error: {$ref: '#/components/schemas/ErrorBody'}
+    JsonImportRequest:
+      oneOf:
+        - type: array
+          minItems: 1
+          maxItems: 5000
+          items: {$ref: '#/components/schemas/AssetUpsertRequest'}
+        - type: object
+          required: [assets]
+          properties:
+            assets:
+              type: array
+              minItems: 1
+              maxItems: 5000
+              items: {$ref: '#/components/schemas/AssetUpsertRequest'}
+            dry_run: {type: boolean, default: false}
+            update_existing: {type: boolean, description: Accepted for compatibility; source/external_id decide upsert behaviour.}
+          additionalProperties: false
+
+    BackupManifest:
+      type: object
+      required: [format_version, app_version, schema_version, created_at, attachments, includes]
+      properties:
+        format_version: {type: integer}
+        app_version: {type: string}
+        schema_version: {type: integer}
+        created_at: {type: string, format: date-time}
+        attachments: {type: integer}
+        includes:
+          type: array
+          items: {type: string}
+    BackupInfo:
+      type: object
+      required: [name, size, modified, manifest]
+      properties:
+        name: {type: string, example: assetkit-backup-20260115-030000.zip}
+        size: {type: integer, format: int64}
+        modified: {type: string, format: date-time}
+        manifest: {$ref: '#/components/schemas/BackupManifest'}
+    BackupList:
+      type: object
+      required: [items, directory]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/BackupInfo'}
+        directory: {type: string}
+    BackupCreated:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string}
+        warning: {type: string, description: Set when the backup succeeded but retention pruning failed.}
+
+    Stats:
+      type: object
+      required: [counts, assets_by_type, recently_updated, recently_created, recently_inventoried, saved_views]
+      properties:
+        counts: {$ref: '#/components/schemas/StatsCounts'}
+        assets_by_type:
+          type: array
+          items: {$ref: '#/components/schemas/AssetTypeCount'}
+        recently_updated:
+          type: array
+          items: {$ref: '#/components/schemas/RecentAsset'}
+        recently_created:
+          type: array
+          items: {$ref: '#/components/schemas/RecentAsset'}
+        recently_inventoried:
+          type: array
+          items: {$ref: '#/components/schemas/InventoryRow'}
+        saved_views:
+          type: array
+          items: {$ref: '#/components/schemas/SavedView'}
+    StatsCounts:
+      type: object
+      required: [assets, asset_types, custom_fields, tags, users, attachments, saved_views]
+      properties:
+        assets: {type: integer}
+        asset_types: {type: integer}
+        custom_fields: {type: integer}
+        tags: {type: integer}
+        users: {type: integer}
+        attachments: {type: integer}
+        saved_views: {type: integer}
+    AssetTypeCount:
+      type: object
+      required: [key, name, count]
+      properties:
+        key: {type: string}
+        name: {type: string}
+        count: {type: integer}
+    RecentAsset:
+      type: object
+      required: [id, name, asset_type, status, updated_at]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        asset_type: {type: string, description: Display name of the asset type.}
+        status: {type: string}
+        updated_at: {type: string, format: date-time}
+    InventoryRow:
+      type: object
+      required: [id, name, source, last_inventory_at]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        source: {type: string}
+        last_inventory_at: {type: string, format: date-time}
+
+    AssetFilter:
+      type: object
+      required: [field]
+      description: |
+        One entry of the JSON array passed in the `filters` query parameter.
+        `op` defaults to `eq`. Supported operators for core fields: eq, neq,
+        contains, not_contains, is_empty, is_not_empty, gt/after, gte, lt/before,
+        lte; `tags` additionally accepts has. For custom fields: eq, neq,
+        contains/contains_value, not_contains, is_empty, is_not_empty, gt/after,
+        gte, lt/before, lte, between/range, has/ref_eq/in. `between` expects a
+        two-element array. `has`/`ref_eq`/`in` match an element of a JSON array
+        value (multiselect, asset_refs, attachment).
+      properties:
+        field: {type: string}
+        op:
+          type: string
+          default: eq
+          example: gte
+          description: For the core field `asset_type`, eq/contains match the asset type display name.
+        value:
+          description: String, number, boolean, null or array depending on the operator.
+      additionalProperties: false

@@ -1,0 +1,464 @@
+{
+  "format_version": 1,
+  "name": "Standard Infrastructure",
+  "description": "Grundlegende Asset-Typen und Custom Fields fuer Server, Netzwerk, Clients, Peripherie und sonstige Geraete.",
+  "author": "AssetKit",
+  "version": "1.0.0",
+  "custom_fields": [
+    {
+      "key": "manufacturer",
+      "label": "Hersteller",
+      "type": "text",
+      "validation": { "max_length": 120 },
+      "position": 10
+    },
+    {
+      "key": "model",
+      "label": "Modell",
+      "type": "text",
+      "validation": { "max_length": 160 },
+      "position": 20
+    },
+    {
+      "key": "serial_number",
+      "label": "Seriennummer",
+      "type": "text",
+      "validation": { "max_length": 120 },
+      "position": 30
+    },
+    {
+      "key": "cpu",
+      "label": "CPU",
+      "type": "text",
+      "validation": { "max_length": 160 },
+      "position": 40
+    },
+    {
+      "key": "cpu_cores",
+      "label": "CPU-Kerne",
+      "type": "integer",
+      "validation": { "min": 1 },
+      "position": 50
+    },
+    {
+      "key": "ram_mb",
+      "label": "Arbeitsspeicher",
+      "type": "integer",
+      "unit": "MB",
+      "validation": { "min": 0 },
+      "position": 60
+    },
+    {
+      "key": "os",
+      "label": "Betriebssystem",
+      "type": "text",
+      "validation": { "max_length": 120 },
+      "position": 70
+    },
+    {
+      "key": "os_version",
+      "label": "OS-Version",
+      "type": "text",
+      "validation": { "max_length": 80 },
+      "position": 80
+    },
+    {
+      "key": "ip_address",
+      "label": "IP-Adresse",
+      "type": "ip",
+      "position": 90
+    },
+    {
+      "key": "mac_address",
+      "label": "MAC-Adresse",
+      "type": "mac",
+      "position": 100
+    },
+    {
+      "key": "firmware",
+      "label": "Firmware",
+      "type": "text",
+      "validation": { "max_length": 120 },
+      "position": 110
+    },
+    {
+      "key": "purchase_date",
+      "label": "Kaufdatum",
+      "type": "date",
+      "position": 120
+    },
+    {
+      "key": "warranty_end",
+      "label": "Garantieende",
+      "type": "date",
+      "position": 130
+    },
+    {
+      "key": "location",
+      "label": "Standort",
+      "type": "text",
+      "validation": { "max_length": 160 },
+      "position": 140
+    },
+    {
+      "key": "hypervisor",
+      "label": "Hypervisor",
+      "type": "asset_ref",
+      "description": "Physischer Host, auf dem diese VM laeuft.",
+      "validation": { "allowed_asset_types": ["physical_server"] },
+      "position": 150
+    },
+    {
+      "key": "vm_id",
+      "label": "VM-ID",
+      "type": "text",
+      "validation": { "max_length": 80 },
+      "position": 160
+    },
+    {
+      "key": "container_id",
+      "label": "Container-ID",
+      "type": "text",
+      "validation": { "max_length": 120 },
+      "position": 170
+    },
+    {
+      "key": "runtime",
+      "label": "Runtime",
+      "type": "select",
+      "validation": { "options": ["Docker", "Podman", "containerd", "LXC", "Other"] },
+      "position": 180
+    },
+    {
+      "key": "image",
+      "label": "Image",
+      "type": "text",
+      "validation": { "max_length": 200 },
+      "position": 190
+    },
+    {
+      "key": "host_system",
+      "label": "Hostsystem",
+      "type": "asset_ref",
+      "description": "Server oder VM, auf dem der Container laeuft.",
+      "validation": { "allowed_asset_types": ["physical_server", "virtual_machine"] },
+      "position": 200
+    },
+    {
+      "key": "ports",
+      "label": "Ports",
+      "type": "integer",
+      "validation": { "min": 1 },
+      "position": 210
+    },
+    {
+      "key": "capacity_gb",
+      "label": "Kapazitaet",
+      "type": "integer",
+      "unit": "GB",
+      "validation": { "min": 0 },
+      "position": 220
+    },
+    {
+      "key": "size_inch",
+      "label": "Bildschirmdiagonale",
+      "type": "decimal",
+      "unit": "Zoll",
+      "validation": { "min": 0, "decimals": 1 },
+      "position": 230
+    },
+    {
+      "key": "resolution",
+      "label": "Aufloesung",
+      "type": "text",
+      "validation": { "max_length": 40 },
+      "position": 240
+    },
+    {
+      "key": "power_va",
+      "label": "Leistung",
+      "type": "integer",
+      "unit": "VA",
+      "validation": { "min": 0 },
+      "position": 250
+    },
+    {
+      "key": "battery_capacity",
+      "label": "Batteriekapazitaet",
+      "type": "text",
+      "description": "Kapazitaet und Zustand der Batterie, z. B. 9 Ah / 95%.",
+      "validation": { "max_length": 120 },
+      "position": 260
+    },
+    {
+      "key": "gpu",
+      "label": "GPU",
+      "type": "text",
+      "validation": { "max_length": 160 },
+      "position": 270
+    },
+    {
+      "key": "installed_software",
+      "label": "Installierte Software",
+      "type": "table",
+      "description": "Pakete mit Version und Architektur.",
+      "columns": [
+        { "key": "name", "label": "Paket", "type": "text", "required": true },
+        { "key": "version", "label": "Version", "type": "text", "required": true },
+        { "key": "architecture", "label": "Architektur", "type": "text" }
+      ],
+      "position": 280
+    },
+    {
+      "key": "disks",
+      "label": "Festplatten",
+      "type": "table",
+      "columns": [
+        { "key": "name", "label": "Bezeichnung", "type": "text" },
+        { "key": "size_gb", "label": "Groesse (GB)", "type": "integer" },
+        { "key": "kind", "label": "Typ", "type": "select", "validation": { "options": ["SSD", "HDD", "NVMe", "Other"] } },
+        { "key": "serial", "label": "Seriennummer", "type": "text" }
+      ],
+      "position": 290
+    },
+    {
+      "key": "network_interfaces",
+      "label": "Netzwerkschnittstellen",
+      "type": "table",
+      "columns": [
+        { "key": "name", "label": "Interface", "type": "text", "required": true },
+        { "key": "mac", "label": "MAC-Adresse", "type": "text" },
+        { "key": "ip", "label": "IP-Adresse", "type": "text" },
+        { "key": "speed_mbit", "label": "Geschwindigkeit (Mbit/s)", "type": "integer" }
+      ],
+      "position": 300
+    },
+    {
+      "key": "gpus",
+      "label": "GPUs",
+      "type": "table",
+      "columns": [
+        { "key": "model", "label": "Modell", "type": "text", "required": true },
+        { "key": "memory_gb", "label": "Speicher (GB)", "type": "integer" },
+        { "key": "driver", "label": "Treiber", "type": "text" }
+      ],
+      "position": 310
+    }
+  ],
+  "asset_types": [
+    {
+      "key": "physical_server",
+      "name": "Physischer Server",
+      "description": "Hardware-Server im Rack oder am Standort.",
+      "icon": "server",
+      "position": 10,
+      "fields": [
+        { "field": "manufacturer", "position": 10 },
+        { "field": "model", "position": 20 },
+        { "field": "serial_number", "position": 30 },
+        { "field": "cpu", "position": 40 },
+        { "field": "cpu_cores", "position": 50 },
+        { "field": "ram_mb", "position": 60 },
+        { "field": "os", "position": 70 },
+        { "field": "os_version", "position": 80 },
+        { "field": "ip_address", "position": 90 },
+        { "field": "mac_address", "position": 100 },
+        { "field": "firmware", "position": 110 },
+        { "field": "purchase_date", "position": 120 },
+        { "field": "warranty_end", "position": 130 },
+        { "field": "location", "position": 140 },
+        { "field": "disks", "position": 150 },
+        { "field": "network_interfaces", "position": 160 },
+        { "field": "installed_software", "position": 170 },
+        { "field": "gpus", "position": 180 }
+      ]
+    },
+    {
+      "key": "virtual_machine",
+      "name": "Virtuelle Maschine",
+      "description": "VM auf einem Hypervisor.",
+      "icon": "layers",
+      "position": 20,
+      "fields": [
+        { "field": "hypervisor", "position": 10 },
+        { "field": "vm_id", "position": 20 },
+        { "field": "cpu_cores", "position": 30 },
+        { "field": "ram_mb", "position": 40 },
+        { "field": "os", "position": 50 },
+        { "field": "os_version", "position": 60 },
+        { "field": "ip_address", "position": 70 },
+        { "field": "mac_address", "position": 80 },
+        { "field": "disks", "position": 90 },
+        { "field": "network_interfaces", "position": 100 },
+        { "field": "installed_software", "position": 110 },
+        { "field": "gpus", "position": 120 }
+      ]
+    },
+    {
+      "key": "container",
+      "name": "Container",
+      "description": "Container-Workload auf einem Hostsystem.",
+      "icon": "box",
+      "position": 30,
+      "fields": [
+        { "field": "host_system", "position": 10 },
+        { "field": "container_id", "required": true, "position": 20 },
+        { "field": "runtime", "position": 30 },
+        { "field": "image", "position": 40 },
+        { "field": "ip_address", "position": 50 },
+        { "field": "installed_software", "position": 60 }
+      ]
+    },
+    {
+      "key": "desktop_pc",
+      "name": "Desktop-PC",
+      "description": "Arbeitsplatzrechner.",
+      "icon": "monitor",
+      "position": 40,
+      "fields": [
+        { "field": "manufacturer", "position": 10 },
+        { "field": "model", "position": 20 },
+        { "field": "cpu", "position": 30 },
+        { "field": "ram_mb", "position": 40 },
+        { "field": "gpu", "position": 50 },
+        { "field": "os", "position": 60 },
+        { "field": "os_version", "position": 70 },
+        { "field": "ip_address", "position": 80 },
+        { "field": "mac_address", "position": 90 },
+        { "field": "purchase_date", "position": 100 },
+        { "field": "warranty_end", "position": 110 },
+        { "field": "disks", "position": 120 },
+        { "field": "gpus", "position": 130 }
+      ]
+    },
+    {
+      "key": "notebook",
+      "name": "Notebook",
+      "description": "Mobiler Arbeitsplatzrechner.",
+      "icon": "laptop",
+      "position": 50,
+      "fields": [
+        { "field": "manufacturer", "position": 10 },
+        { "field": "model", "position": 20 },
+        { "field": "serial_number", "position": 30 },
+        { "field": "cpu", "position": 40 },
+        { "field": "ram_mb", "position": 50 },
+        { "field": "os", "position": 60 },
+        { "field": "os_version", "position": 70 },
+        { "field": "mac_address", "position": 80 },
+        { "field": "purchase_date", "position": 90 },
+        { "field": "warranty_end", "position": 100 },
+        { "field": "disks", "position": 110 }
+      ]
+    },
+    {
+      "key": "switch",
+      "name": "Switch",
+      "description": "Netzwerk-Switch.",
+      "icon": "network",
+      "position": 60,
+      "fields": [
+        { "field": "manufacturer", "position": 10 },
+        { "field": "model", "position": 20 },
+        { "field": "serial_number", "position": 30 },
+        { "field": "ports", "position": 40 },
+        { "field": "firmware", "position": 50 },
+        { "field": "ip_address", "position": 60 },
+        { "field": "purchase_date", "position": 70 },
+        { "field": "warranty_end", "position": 80 },
+        { "field": "location", "position": 90 },
+        { "field": "network_interfaces", "position": 100 }
+      ]
+    },
+    {
+      "key": "router_firewall",
+      "name": "Router / Firewall",
+      "description": "Router, Gateway oder Firewall.",
+      "icon": "shield",
+      "position": 70,
+      "fields": [
+        { "field": "manufacturer", "position": 10 },
+        { "field": "model", "position": 20 },
+        { "field": "firmware", "position": 30 },
+        { "field": "ip_address", "position": 40 },
+        { "field": "mac_address", "position": 50 },
+        { "field": "purchase_date", "position": 60 },
+        { "field": "warranty_end", "position": 70 },
+        { "field": "location", "position": 80 }
+      ]
+    },
+    {
+      "key": "storage_nas",
+      "name": "Storage / NAS",
+      "description": "Speichersystem oder NAS.",
+      "icon": "hard-drive",
+      "position": 80,
+      "fields": [
+        { "field": "manufacturer", "position": 10 },
+        { "field": "model", "position": 20 },
+        { "field": "serial_number", "position": 30 },
+        { "field": "capacity_gb", "position": 40 },
+        { "field": "firmware", "position": 50 },
+        { "field": "ip_address", "position": 60 },
+        { "field": "disks", "position": 70 },
+        { "field": "network_interfaces", "position": 80 }
+      ]
+    },
+    {
+      "key": "monitor",
+      "name": "Monitor",
+      "description": "Bildschirm oder Display.",
+      "icon": "monitor",
+      "position": 90,
+      "fields": [
+        { "field": "manufacturer", "position": 10 },
+        { "field": "model", "position": 20 },
+        { "field": "serial_number", "position": 30 },
+        { "field": "size_inch", "position": 40 },
+        { "field": "resolution", "position": 50 },
+        { "field": "purchase_date", "position": 60 },
+        { "field": "warranty_end", "position": 70 }
+      ]
+    },
+    {
+      "key": "printer",
+      "name": "Drucker",
+      "description": "Drucker oder Multifunktionsgeraet.",
+      "icon": "printer",
+      "position": 100,
+      "fields": [
+        { "field": "manufacturer", "position": 10 },
+        { "field": "model", "position": 20 },
+        { "field": "serial_number", "position": 30 },
+        { "field": "ip_address", "position": 40 },
+        { "field": "mac_address", "position": 50 },
+        { "field": "purchase_date", "position": 60 },
+        { "field": "warranty_end", "position": 70 }
+      ]
+    },
+    {
+      "key": "ups",
+      "name": "USV",
+      "description": "Unterbrechungsfreie Stromversorgung.",
+      "icon": "battery",
+      "position": 110,
+      "fields": [
+        { "field": "manufacturer", "position": 10 },
+        { "field": "model", "position": 20 },
+        { "field": "serial_number", "position": 30 },
+        { "field": "power_va", "position": 40 },
+        { "field": "battery_capacity", "position": 50 },
+        { "field": "purchase_date", "position": 60 },
+        { "field": "warranty_end", "position": 70 }
+      ]
+    },
+    {
+      "key": "other",
+      "name": "Sonstiges",
+      "description": "Assets ohne spezifische Feldzuordnung.",
+      "icon": "package",
+      "position": 120,
+      "fields": []
+    }
+  ]
+}

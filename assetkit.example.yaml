@@ -1,0 +1,108 @@
+# AssetKit-Konfiguration
+#
+# Diese Datei nach assetkit.yaml kopieren (neben das Binary bzw. im Container
+# nach /data/assetkit.yaml) und anpassen. Jeder Wert kann zusätzlich über eine
+# Umgebungsvariable überschrieben werden; Umgebungsvariablen gewinnen.
+#
+# Reihenfolge: eingebaute Defaults < YAML-Datei < Umgebungsvariablen.
+# Das Flag "serve -listen" überschreibt server.listen.
+#
+# Hinweis: Der Loader ignoriert unbekannte YAML-Schlüssel derzeit, Tippfehler
+# fallen also nicht auf. Im Zweifel mit dieser Datei abgleichen.
+
+server:
+  # Adresse, an die der HTTP-Server bindet. Der Default hält AssetKit nur lokal
+  # erreichbar. Für Reverse Proxy/Docker "0.0.0.0:8080" verwenden und niemals
+  # einen ungeschützten HTTP-Port ins Internet stellen.
+  # Env: ASSETKIT_LISTEN
+  listen: "127.0.0.1:8080"
+
+  # Öffentliche Basis-URL der Instanz (z. B. "https://assets.example.com").
+  # Derzeit nur informativ: Die von der WebUI genutzte URL liegt als Einstellung
+  # "public_url" in der Datenbank (Systemeinstellungen). Dieser YAML-Schlüssel
+  # und ASSETKIT_PUBLIC_URL werden geladen, aber zur Laufzeit nicht angewendet.
+  # Env: ASSETKIT_PUBLIC_URL
+  public_url: ""
+
+  # Setzt das Secure-Flag für Session- und CSRF-Cookie. Aktivieren, sobald
+  # AssetKit über HTTPS erreichbar ist (direkt oder via TLS-Reverse-Proxy).
+  # Env: ASSETKIT_SECURE_COOKIES
+  secure_cookies: false
+
+  # HTTP-Read-Timeout in Sekunden. Dafür gibt es keine Umgebungsvariable.
+  # Write-Timeout (5 min), Idle-Timeout (120 s) und Read-Header-Timeout (15 s)
+  # sind fest verdrahtet.
+  read_timeout_seconds: 60
+
+  # Maximale Größe eines JSON-Request-Bodys in MB. Ist
+  # uploads.max_file_size_mb größer, wird dieser Wert automatisch auf
+  # max_file_size_mb + 4 angehoben.
+  # Env: ASSETKIT_BODY_LIMIT_MB
+  request_body_limit_mb: 32
+
+storage:
+  # Wurzelverzeichnis für Datenbank, Anhänge und (standardmäßig) Backups.
+  # Relative Pfade beziehen sich auf das Arbeitsverzeichnis des Prozesses.
+  # Env: ASSETKIT_DATA_DIR
+  data_dir: "./data"
+
+  # Expliziter Pfad zur SQLite-Datenbank. Leer bedeutet
+  # "<data_dir>/assetkit.db". Env: ASSETKIT_DATABASE
+  database: ""
+
+  # Expliziter Pfad zum Anhangsverzeichnis. Leer bedeutet
+  # "<data_dir>/attachments". Env: ASSETKIT_ATTACHMENTS_DIR
+  attachments_dir: ""
+
+logging:
+  # Einer von: debug, info, warn, error. Logs gehen nach stdout.
+  # Env: ASSETKIT_LOG_LEVEL
+  level: "info"
+
+  # "text" oder "json". Jeder andere Wert wird wie "text" behandelt (das Format
+  # wird nicht validiert). Env: ASSETKIT_LOG_FORMAT
+  format: "text"
+
+history:
+  # Aufbewahrung der Feld-Historie in Tagen. 0 bedeutet unbegrenzt; negative
+  # Werte werden beim Start abgelehnt. Cleanup läuft beim Start und alle 6 h.
+  # Env: ASSETKIT_HISTORY_RETENTION_DAYS
+  retention_days: 365
+
+backup:
+  # Aktiviert den eingebauten Backup-Scheduler. Manuelle Backups (CLI und API)
+  # funktionieren auch bei false. Env: ASSETKIT_BACKUP_ENABLED
+  enabled: true
+
+  # Zielverzeichnis für Backup-Archive. Leer bedeutet
+  # "<data_dir>/backups". Env: ASSETKIT_BACKUP_DIR
+  directory: ""
+
+  # Fünf-Feld-Cron (Minute Stunde Tag-im-Monat Monat Wochentag), ausgewertet in
+  # der lokalen Zeitzone des Servers. Unterstützt *, Listen, Ranges und Steps,
+  # z. B. "0 3 * * *" (täglich 03:00) oder "*/30 2 * * 1-5".
+  # Env: ASSETKIT_BACKUP_SCHEDULE
+  schedule: "0 3 * * *"
+
+  # Anzahl aufzubewahrender Backup-Archive; die ältesten werden gelöscht.
+  # Minimum 1. Es werden nur *.zip-Archive gepruned, keine manuellen
+  # pre-restore-*.db-Sicherheitskopien.
+  # Env: ASSETKIT_BACKUP_RETENTION_COUNT
+  retention_count: 7
+
+uploads:
+  # Maximale Größe einer einzelnen Anhäng-Datei in MB. Das effektive
+  # HTTP-Body-Limit wird automatisch angehoben, wenn es kleiner wäre.
+  # Env: ASSETKIT_MAX_FILE_SIZE_MB
+  max_file_size_mb: 50
+
+auth:
+  # Lebensdauer einer WebUI-Session in Stunden. Default: 168 (7 Tage).
+  # Env: ASSETKIT_SESSION_HOURS
+  session_hours: 168
+
+  # Login-Versuche pro Minute und Client-IP. Die IP kommt aus X-Forwarded-For,
+  # falls gesetzt, sonst vom TCP-Peer. Nur der Login ist rate-limitiert,
+  # API-Token-Requests nicht.
+  # Env: ASSETKIT_LOGIN_RATE_LIMIT
+  login_attempts_per_minute: 10

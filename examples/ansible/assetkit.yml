@@ -1,0 +1,136 @@
+---
+# Synchronisiert Linux-Server aus dem Ansible-Inventar nach AssetKit.
+#
+# Voraussetzungen:
+#   - AssetKit mit importierter Vorlage "Standard Infrastructure"
+#     (Asset-Typ "physical_server" und dessen Custom Fields)
+#   - Umgebungsvariable ASSETKIT_TOKEN mit einem API-Token (Scope "write")
+#   - Collection community.general (für den json_query-Filter)
+#
+# Aufruf:
+#   export ASSETKIT_TOKEN='ak_...'
+#   ansible-playbook -i inventory.ini assetkit.yml \
+#     -e assetkit_url=https://assetkit.example.com
+- name: AssetKit inventory sync
+  hosts: servers
+  gather_facts: true
+  become: false
+
+  vars:
+    # Basis-URL ohne abschließenden Slash; per -e überschreibbar.
+    assetkit_url: "http://127.0.0.1:8080"
+    # Bei selbstsignierten Zertifikaten nur in Testumgebungen auf false setzen.
+    assetkit_validate_certs: true
+    # Muss zu einem vorhandenen Asset-Typ passen, dessen Felder unten belegt sind.
+    assetkit_asset_type: physical_server
+    # Wert des Feldes "source"; zusammen mit external_id der Upsert-Schlüssel.
+    assetkit_source: ansible
+    assetkit_tags:
+      - ansible
+      - "{{ ansible_facts.os_family | default('unknown') | lower }}"
+
+  tasks:
+    - name: Require ASSETKIT_TOKEN
+      ansible.builtin.assert:
+        that:
+          - lookup('env', 'ASSETKIT_TOKEN') | length > 0
+        fail_msg: >-
+          ASSETKIT_TOKEN ist nicht gesetzt. Bitte einen API-Token mit
+          Schreib-Scope erzeugen und als Umgebungsvariable exportieren.
+        success_msg: "ASSETKIT_TOKEN ist gesetzt."
+      no_log: true
+
+    - name: Collect installed packages
+      ansible.builtin.package_facts:
+        manager: auto
+      when: ansible_facts.pkg_mgr | default('') not in ['', 'unknown']
+      failed_when: false
+
+    # installed_software ist ein Tabellenfeld mit den Spalten
+    # name / version / architecture (siehe Standard-Infrastructure-Vorlage).
+    - name: Build installed software rows
+      ansible.builtin.set_fact:
+        assetkit_software: >-
+          {{
+            ansible_facts.packages | default({})
+            | dict2items
+            | map(attribute='value')
+            | flatten
+            | community.general.json_query('[].{name: name, version: version, architecture: arch}')
+          }}
+      when: ansible_facts.packages is defined
+
+    # disks ist ein Tabellenfeld mit name / size_gb / kind / serial.
+    # kind wird bewusst nicht gesetzt, weil es sich aus den Facts nicht
+    # zuverlässig ableiten lässt.
+    - name: Build disk rows
+      ansible.builtin.set_fact:
+        assetkit_disks: >-
+          {{
+            (assetkit_disks | default([])) + [{
+              'name': item.key,
+              'size_gb': (((item.value.sectors | default(0) | int) * 512) / 1000000000) | round(0) | int,
+              'serial': item.value.serial | default('')
+            }]
+          }}
+      loop: "{{ ansible_facts.devices | default({}) | dict2items }}"
+      when: (item.value.sectors | default(0) | int) > 0
+      loop_control:
+        label: "{{ item.key }}"
+
+    # network_interfaces ist ein Tabellenfeld mit name / mac / ip / speed_mbit.
+    - name: Build network interface rows
+      ansible.builtin.set_fact:
+        assetkit_network_interfaces: >-
+          {{
+            (assetkit_network_interfaces | default([])) + [{
+              'name': item,
+              'mac': ansible_facts[item].macaddress | default(''),
+              'ip': ansible_facts[item].ipv4.address | default(''),
+              'speed_mbit': ansible_facts[item].speed | default(0) | int
+            }]
+          }}
+      loop: "{{ ansible_facts.interfaces | default([]) }}"
+      when: ansible_facts[item].macaddress is defined
+      loop_control:
+        label: "{{ item }}"
+
+    - name: Upsert host in AssetKit
+      ansible.builtin.uri:
+        url: "{{ assetkit_url | regex_replace('/+$', '') }}/api/v1/assets/upsert"
+        method: POST
+        headers:
+          Authorization: "Bearer {{ lookup('env', 'ASSETKIT_TOKEN') }}"
+          Accept: application/json
+        body_format: json
+        body:
+          name: "{{ inventory_hostname }}"
+          asset_type: "{{ assetkit_asset_type }}"
+          source: "{{ assetkit_source }}"
+          external_id: "{{ inventory_hostname }}"
+          description: "Von Ansible verwalteter Host {{ inventory_hostname }}"
+          status: in_use
+          tags: "{{ assetkit_tags }}"
+          fields:
+            manufacturer: "{{ ansible_facts.system_vendor | default('') }}"
+            model: "{{ ansible_facts.product_name | default('') }}"
+            serial_number: "{{ ansible_facts.product_serial | default('') }}"
+            cpu: "{{ (ansible_facts.processor | default([]) | reject('match', '^[0-9]+$') | unique | join(' ')) | default(omit, true) }}"
+            cpu_cores: "{{ ansible_facts.processor_cores | default(1) | int }}"
+            ram_mb: "{{ ansible_facts.memtotal_mb | default(0) | int }}"
+            os: "{{ ansible_facts.distribution | default('') }}"
+            os_version: "{{ ansible_facts.distribution_version | default('') }}"
+            # Leere IP/MAC würden die Validierung (Typ ip/mac) verletzen und
+            # werden deshalb per omit aus dem Request entfernt.
+            ip_address: "{{ ansible_facts.default_ipv4.address | default(omit, true) }}"
+            mac_address: "{{ ansible_facts.default_ipv4.macaddress | default(omit, true) }}"
+            firmware: "{{ ansible_facts.bios_version | default('') }}"
+            installed_software: "{{ assetkit_software | default(omit) }}"
+            disks: "{{ assetkit_disks | default(omit) }}"
+            network_interfaces: "{{ assetkit_network_interfaces | default(omit) }}"
+        status_code: [200, 201]
+        validate_certs: "{{ assetkit_validate_certs | bool }}"
+        timeout: 30
+      no_log: true
+      register: assetkit_result
+      changed_when: (assetkit_result.status | default(200)) == 201
